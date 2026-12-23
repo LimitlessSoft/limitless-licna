@@ -1,0 +1,15 @@
+[package]
+name = "card-bridge-minidriver"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bridge-core = { path = "../core" }
+pcsc-sys = "1.3"
+zeroize = "1"
+
+[dev-dependencies]
+rsa = "0.10"

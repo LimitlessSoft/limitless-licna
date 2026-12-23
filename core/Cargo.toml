@@ -1,0 +1,28 @@
+[package]
+name = "bridge-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+pcsc = "2.9"
+rsa = { version = "0.10", features = ["pkcs1v15", "hazmat"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+x509-parser = "0.18"
+sha1 = "0.11"
+sha2 = "0.11"
+md-5 = "0.11"
+ripemd = "0.2"
+digest = "0.11"
+des = "0.9"
+aes = "0.9"
+cipher = "0.5"
+p256 = { version = "0.14", features = ["ecdsa", "ecdh"] }
+p384 = { version = "0.14", features = ["ecdsa", "ecdh"] }
+p521 = { version = "0.14", features = ["ecdsa", "ecdh"] }
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+getrandom = { version = "0.4", features = ["sys_rng"] }
+zeroize = "1"
+chrono = "0.4"
