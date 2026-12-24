@@ -3,7 +3,7 @@
 use super::dialogs::Dialog;
 use super::{App, Pin};
 use crate::api;
-use crate::firefox::{self, Firefox};
+use crate::browsers::{self, Browser, State};
 use crate::service::{Computer, Fix};
 use crate::state::{Server, Shared};
 use crate::theme::*;
@@ -226,73 +226,74 @@ impl App {
     // ---- Browsers ----
 
     pub(super) fn browsers(&mut self, ui: &mut Ui) {
-        title(
-            ui,
-            "Browsers",
-            "Sign in to websites with your card, from Firefox or any program that supports PKCS#11 modules.",
-        );
-        let installed = store::folder().join(module_name());
+        title(ui, "Browsers", "Sign in to websites with your card.");
+        let module = store::folder().join(module_name());
         let source = module_source();
-        let profiles = firefox::profiles();
-        let state = firefox::look(&profiles, &installed);
-        if state != Firefox::NotFound {
-            self.firefox(ui, state, profiles, &installed, source.is_some());
+        let found = browsers::all();
+        let by_button = !found.is_empty();
+        if source.is_none() && !module.exists() {
+            note(ui, WARN, WARN_SOFT, "The module file is missing. It normally sits next to the Lična program.");
+            return;
+        }
+        for b in found {
+            self.browser(ui, b, &module);
+            ui.add_space(6.0);
+        }
+        if by_button {
+            muted(ui, "Browsers installed as a Flatpak or Snap can't use the card yet.");
             ui.add_space(6.0);
         }
         paper(ui, |ui| {
-            subtitle(ui, if state == Firefox::NotFound { "Step 1: Prepare the security module" } else { "Other programs" });
-            if installed.exists() {
-                if state != Firefox::NotFound {
+            subtitle(ui, if by_button { "Other programs" } else { "Step 1: Prepare the security module" });
+            if module.exists() {
+                if by_button {
                     muted(ui, "Give a program that supports PKCS#11 modules this location:");
                 }
-                code(ui, &installed.display().to_string());
+                code(ui, &module.display().to_string());
                 ui.horizontal(|ui| {
                     if ui.button("Copy its location").clicked() {
-                        ui.ctx().copy_text(installed.display().to_string());
+                        ui.ctx().copy_text(module.display().to_string());
                         self.shared.toast("Copied", true);
                     }
                     if source.is_some() && ui.button("Prepare again").clicked() {
-                        self.install(&installed);
+                        self.install(&module);
                     }
                 });
-            } else if source.is_some() {
-                muted(ui, "This puts the small file that browsers load in a place that won't move.");
-                if ui.button("Prepare module").clicked() {
-                    self.install(&installed);
-                }
             } else {
-                note(ui, WARN, WARN_SOFT, "The module file is missing. It normally sits next to the Lična program.");
+                muted(ui, "This puts the small file that programs load in a place that won't move.");
+                if ui.button("Prepare module").clicked() {
+                    self.install(&module);
+                }
             }
         });
-        if state == Firefox::NotFound {
+        if !by_button {
             ui.add_space(6.0);
             by_hand(ui);
         }
     }
 
-    fn firefox(&mut self, ui: &mut Ui, state: Firefox, profiles: Vec<PathBuf>, module: &Path, have_source: bool) {
+    fn browser(&mut self, ui: &mut Ui, b: Browser, module: &Path) {
         let fixing = self.shared.lock().fixing;
         let mut change = None;
         paper(ui, |ui| {
-            subtitle(ui, "Firefox");
-            match state {
-                Firefox::Set => {
+            subtitle(ui, b.name);
+            if b.shared() {
+                muted(ui, "Chrome, Chromium, Edge, Brave and Vivaldi share this. It also covers ones you install later.");
+            }
+            match b.look(module) {
+                State::Set => {
                     ui.horizontal(|ui| chip(ui, "Set up", ACCENT, ACCENT_SOFT));
-                    muted(ui, "Open a website that asks for your card. Firefox asks for the PIN by itself.");
-                    // The program itself refuses while Firefox is open.
-                    if ui.add_enabled(!fixing, Button::new("Remove from Firefox")).clicked() {
+                    muted(ui, "Open a website that asks for your card. The browser asks for the PIN by itself.");
+                    // The change itself is refused while the browser is open.
+                    if ui.add_enabled(!fixing, Button::new(format!("Remove from {}", b.short()))).clicked() {
                         change = Some(false);
                     }
                 }
-                _ if !have_source && !module.exists() => {
-                    note(ui, WARN, WARN_SOFT, "The module file is missing. It normally sits next to the Lična program.");
-                }
-                _ => {
-                    muted(ui, "Lets Firefox use your card on websites. You can undo it here at any time.");
-                    if state == Firefox::Open {
-                        note(ui, WARN, WARN_SOFT, "Firefox is open. Close all its windows first, then use the button.");
+                state => {
+                    if state == State::Open {
+                        note(ui, WARN, WARN_SOFT, &format!("{} is open. Close all its windows first, then use the button.", b.short()));
                     }
-                    if primary(ui, state == Firefox::NotSet && !fixing, "Set up Firefox").clicked() {
+                    if primary(ui, state == State::NotSet && !fixing, &format!("Set up {}", b.short())).clicked() {
                         change = Some(true);
                     }
                 }
@@ -302,15 +303,11 @@ impl App {
         self.shared.lock().fixing = true;
         let (me, module) = (self.shared.clone(), module.to_owned());
         std::thread::spawn(move || {
-            let r = if add {
-                put_module(&module).and_then(|()| firefox::set_up(&profiles, &module))
-            } else {
-                firefox::remove(&profiles, &module)
-            };
+            let r = if add { put_module(&module).and_then(|()| b.set_up(&module)) } else { b.remove(&module) };
             me.lock().fixing = false;
             match r {
-                Ok(()) if add => me.toast("Firefox is set up. You can open it now", true),
-                Ok(()) => me.toast("Removed from Firefox", true),
+                Ok(()) if add => me.toast(format!("{} is set up. You can open it now", b.short()), true),
+                Ok(()) => me.toast(format!("Removed from {}", b.short()), true),
                 Err(e) => me.toast(e, false),
             }
         });

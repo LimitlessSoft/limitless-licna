@@ -1,7 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod api;
-mod firefox;
+mod browsers;
 mod service;
 mod state;
 mod theme;
