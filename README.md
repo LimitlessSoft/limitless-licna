@@ -14,6 +14,14 @@ certificates and keys on a card through:
 Lična works with the same ID cards as TrustEdgeID. It is an independent app, not
 connected to the Serbian Ministry of Interior (MUP).
 
+## Na srpskom
+
+Lična je besplatan open source program za prijavu na eUpravu i eID ličnom kartom
+i čitačem kartica na Linuxu. Radi sa kvalifikovanim elektronskim sertifikatom sa
+lične karte.
+
+Uputstvo za instalaciju i česta pitanja: https://limitlesssoft.rs/sr/aplikacije/licna
+
 ## Install
 
 For 64-bit Intel and AMD computers. Afterwards, start Lična from the app menu
