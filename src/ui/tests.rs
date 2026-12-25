@@ -99,7 +99,7 @@ fn the_whole_program() {
     theme::apply(&h.ctx);
     shared.attach(h.ctx.clone());
 
-    // My card: wrong PIN, right PIN, change, lock, reset.
+    // My card: wrong PIN, right PIN.
     wait(&mut h, "3 PIN tries left");
     click(&mut h, "Check PIN");
     type_in(&mut h, "PIN", "99ab99");
@@ -109,20 +109,6 @@ fn the_whole_program() {
     click(&mut h, "Check");
     wait(&mut h, "PIN is right");
     wait(&mut h, "3 PIN tries left");
-
-    click(&mut h, "Change PIN");
-    type_in(&mut h, "Current PIN", "1234");
-    type_in(&mut h, "New PIN", "24680");
-    type_in(&mut h, "New PIN again", "24681");
-    wait(&mut h, "The two new PINs are different.");
-    click(&mut h, "Cancel");
-    click(&mut h, "Change PIN");
-    type_in(&mut h, "Current PIN", "1234");
-    type_in(&mut h, "New PIN", "24680");
-    type_in(&mut h, "New PIN again", "24680");
-    click(&mut h, "Save new PIN");
-    wait(&mut h, "PIN changed");
-    assert!(readers::with_card(practice::READER, |c| c.verify_pin("24680")).is_ok());
 
     // Connected apps: make a key through the window.
     click(&mut h, "Connected apps");
@@ -175,7 +161,7 @@ fn the_whole_program() {
             click(&mut h, "Approve and sign");
             wait(&mut h, "Wrong PIN. 2 tries left.");
         }
-        type_in(&mut h, "PIN", "24680");
+        type_in(&mut h, "PIN", "1234");
         click(&mut h, "Approve and sign");
         for _ in 0..400 {
             if asking.is_finished() {
@@ -215,7 +201,7 @@ fn the_whole_program() {
     h.get_all_by_role_and_label(Role::Button, "Try signing").next().unwrap().click();
     h.step();
     h.step();
-    type_in(&mut h, "PIN", "24680");
+    type_in(&mut h, "PIN", "1234");
     click(&mut h, "Sign test text");
     wait(&mut h, "Test signature worked");
     click(&mut h, "Check PIN");

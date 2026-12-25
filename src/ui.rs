@@ -67,7 +67,7 @@ pub fn prepare_picture(shared: &Arc<Shared>, show: &str) {
         shared.change(|s| {
             let _ = s.add_app("Invoice desk", None);
             let _ = s.add_app("Client portal", Some("https://portal.example".into()));
-            s.log("Lična", "PIN changed", true);
+            s.log("Lična", "PIN is right", true);
             s.log("Client portal", "Signature declined by you", false);
             s.log("Invoice desk", "Signed: Invoice 2041", true);
         });

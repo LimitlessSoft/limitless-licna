@@ -571,7 +571,7 @@ mod tests {
         }
 
         let mut card = CardEdge::open(&mut v).unwrap();
-        card.change_pin(START_PIN, "567890").unwrap();
+        card.change_role_pin(1, START_PIN.as_bytes(), b"567890").unwrap();
         assert_eq!(card.verify_pin(START_PIN), Err(Error::WrongPin(Some(2))));
         assert_eq!(card.pin_tries_left().unwrap(), Some(2));
         card.verify_pin("567890").unwrap();

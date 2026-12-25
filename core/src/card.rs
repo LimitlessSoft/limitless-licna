@@ -249,16 +249,6 @@ impl<'a> CardEdge<'a> {
         locked_when_spent(pin_result(r?.1))
     }
 
-    pub fn change_pin(&mut self, old: &str, new: &str) -> Result<()> {
-        let mut both = [0u8; PIN_LEN * 2];
-        both[..PIN_LEN].copy_from_slice(&pin_block(old)?);
-        both[PIN_LEN..].copy_from_slice(&pin_block(new)?);
-        self.pin_used = true;
-        let r = self.command(0x24, 0x00, PIN_REF, &both, None);
-        zeroize::Zeroize::zeroize(&mut both);
-        locked_when_spent(pin_result(r?.1))
-    }
-
     /// Signs with a key on the card. The PIN must have been verified first.
     pub fn sign(&mut self, key: u16, input: SignInput) -> Result<Vec<u8>> {
         let (algorithm, block) = match input {

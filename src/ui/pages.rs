@@ -18,7 +18,7 @@ impl App {
     // ---- My card ----
 
     pub(super) fn cards(&mut self, ui: &mut Ui) {
-        title(ui, "My card", "See what's on your ID card and look after its PIN.");
+        title(ui, "My card", "See what's on your ID card and check its PIN.");
         let (list, problem, scanned, deleting_on) = {
             let g = self.shared.lock();
             (g.readers.clone(), g.problem.clone(), g.scanned, g.settings.allow_deleting)
@@ -82,14 +82,9 @@ impl App {
                     None => chip(ui, "PIN tries unknown", MUTED, QUIET),
                 });
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if primary(ui, !locked, "Change PIN").clicked() {
-                        self.open(Dialog::change_pin(&r.name));
-                    }
-                    if ui.add_enabled(!locked, Button::new("Check PIN")).clicked() {
-                        self.open(Dialog::CheckPin { reader: r.name.clone(), pin: Pin::default() });
-                    }
-                });
+                if primary(ui, !locked, "Check PIN").clicked() {
+                    self.open(Dialog::check_pin(&r.name));
+                }
             });
         });
         if locked {
@@ -327,7 +322,7 @@ impl App {
         let list = self.shared.lock().settings.activity.clone();
         paper(ui, |ui| {
             if list.is_empty() {
-                muted(ui, "Nothing yet. Signatures, PIN changes and declined requests show up here.");
+                muted(ui, "Nothing yet. Signatures, PIN checks and declined requests show up here.");
             }
             for (i, a) in list.iter().enumerate() {
                 if i > 0 {

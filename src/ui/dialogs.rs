@@ -12,7 +12,6 @@ use zeroize::Zeroizing;
 
 pub(super) enum Dialog {
     CheckPin { reader: String, pin: Pin },
-    ChangePin { reader: String, old: Pin, new: Pin, again: Pin },
     TrySign { reader: String, cert: Box<CertInfo>, pin: Pin },
     Details { cert: Box<CertInfo> },
     NewApp { name: String, site: String },
@@ -21,18 +20,13 @@ pub(super) enum Dialog {
 }
 
 impl Dialog {
-    pub fn change_pin(reader: &str) -> Self {
-        Dialog::ChangePin {
-            reader: reader.to_owned(),
-            old: Pin::default(),
-            new: Pin::default(),
-            again: Pin::default(),
-        }
+    pub fn check_pin(reader: &str) -> Self {
+        Dialog::CheckPin { reader: reader.to_owned(), pin: Pin::default() }
     }
 
     pub fn for_picture(show: &str, cert: Option<CertInfo>) -> Option<Self> {
         match (show, cert) {
-            ("pin", _) => Some(Self::change_pin(practice::READER)),
+            ("pin", _) => Some(Self::check_pin(practice::READER)),
             ("details", Some(c)) => Some(Dialog::Details { cert: Box::new(c) }),
             ("new-app", _) => Some(Dialog::NewApp { name: String::new(), site: String::new() }),
             ("key", _) => Some(Dialog::ShowKey {
@@ -47,7 +41,6 @@ impl Dialog {
     pub fn clear_pin(&mut self) {
         match self {
             Dialog::CheckPin { pin, .. } | Dialog::TrySign { pin, .. } => pin.clear(),
-            Dialog::ChangePin { old, .. } => old.clear(),
             _ => {}
         }
     }
@@ -75,26 +68,6 @@ impl App {
                         let (reader, pin) = (reader.clone(), pin.clone());
                         self.run("PIN is right", move || {
                             readers::with_card(&reader, |c| c.verify_pin(&pin))
-                        });
-                    }
-                }
-                Dialog::ChangePin { reader, old, new, again } => {
-                    subtitle(ui, "Change your PIN");
-                    muted(ui, "Use 4 to 8 digits. Leave the card in the reader until this is done.");
-                    pin_field(ui, "Current PIN", old, fresh, !busy);
-                    pin_field(ui, "New PIN", new, false, !busy);
-                    let go = pin_field(ui, "New PIN again", again, false, !busy);
-                    let same = **new == **again;
-                    if !same && !again.is_empty() && again.len() >= new.len() {
-                        note(ui, BAD, BAD_SOFT, "The two new PINs are different.");
-                    }
-                    self.last_try(ui, reader);
-                    self.show_error(ui);
-                    let ok = pin_is_valid(old) && pin_is_valid(new) && same && !busy;
-                    if buttons(ui, ok, busy, "Save new PIN", &mut close) || (go && ok) {
-                        let (reader, old, new) = (reader.clone(), old.clone(), new.clone());
-                        self.run("PIN changed", move || {
-                            readers::with_card(&reader, |c| c.change_pin(&old, &new))
                         });
                     }
                 }
