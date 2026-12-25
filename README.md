@@ -11,6 +11,9 @@ certificates and keys on a card through:
 
 `core/` talks to the card, and `src/` is the window for managing it.
 
+Lična works with the same ID cards as TrustEdgeID. It is an independent app, not
+connected to the Serbian Ministry of Interior (MUP).
+
 ## Install
 
 For 64-bit Intel and AMD computers. Afterwards, start Lična from the app menu
