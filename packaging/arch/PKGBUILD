@@ -1,0 +1,39 @@
+# Maintainer: LimitlessSoft <office@limitlesssoft.com>
+#
+# A template: scripts/arch-ci.sh fills in the version and the checksum, and
+# publishes the result. Edit it here, never in the AUR clone, which the next
+# release overwrites.
+
+pkgname=licna-bin
+pkgver=@PKGVER@
+pkgrel=1
+pkgdesc='Use Serbian ID cards in browsers and other programs'
+arch=('x86_64')
+url='https://github.com/LimitlessSoft/limitless-licna'
+license=('LicenseRef-proprietary')
+provides=('licna')
+conflicts=('licna')
+# The window loads its graphics and input libraries while running, so namcap
+# can't see them. nss has modutil, which sets up browsers.
+depends=(
+  'glibc' 'libgcc' 'pcsclite' 'ccid' 'nss'
+  'vulkan-icd-loader' 'libglvnd' 'wayland' 'libxkbcommon' 'libxkbcommon-x11'
+  'libx11' 'libxcursor' 'libxi' 'libxrandr'
+)
+optdepends=(
+  'polkit: turn on card readers from the window'
+  'xdg-desktop-portal: choose files'
+)
+options=('!debug' '!strip')
+source=("${url}/releases/download/v${pkgver}/licna-v${pkgver}-linux-x86_64.tar.gz")
+sha256sums=('@SHA256@')
+
+package() {
+  # The program looks for the module next to itself.
+  install -Dm755 card-bridge "${pkgdir}/usr/lib/licna/card-bridge"
+  install -Dm755 libcard_bridge_pkcs11.so "${pkgdir}/usr/lib/licna/libcard_bridge_pkcs11.so"
+  install -d "${pkgdir}/usr/bin"
+  ln -s ../lib/licna/card-bridge "${pkgdir}/usr/bin/licna"
+  install -Dm644 card-bridge.desktop "${pkgdir}/usr/share/applications/card-bridge.desktop"
+  install -Dm644 NOTICE "${pkgdir}/usr/share/licenses/${pkgname}/NOTICE"
+}

@@ -1,0 +1,187 @@
+name: Release
+
+# Every push to main becomes a release: the program as a .tar.gz and a .deb,
+# then the package repositories for Debian/Ubuntu (apt) and Arch (pacman, AUR).
+# The repositories are the files of two fixed releases, `apt` and `arch`.
+# Pull requests build and check the same packages without publishing.
+#
+# Secrets, each optional; what needs a missing one is skipped:
+#   PACKAGES_GPG_PRIVATE_KEY  signs both repositories (scripts/package-key.sh)
+#   AUR_SSH_PRIVATE_KEY       an SSH key of the AUR account that has licna-bin
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+
+permissions:
+  contents: read
+
+# Releases wait for each other, so two pushes never take the same version.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Containers would otherwise use plain sh.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: next
+        run: |
+          version="$(scripts/next-version.sh)"
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+
+  # On Arch, because the browser tests use a file from its NSS package.
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed git rust gcc pkgconf pcsclite nss
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
+  # In Ubuntu 22.04, so it also runs on systems with an older C library:
+  # Debian 12, Ubuntu 22.04 and newer.
+  build:
+    name: Build
+    needs: version
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git libpcsclite-dev pkg-config
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: 'true'
+        run: |
+          sed -i "0,/^version = .*/s//version = \"$VERSION\"/" Cargo.toml
+          cargo update --workspace
+          cargo build --release --locked -p card-bridge -p card-bridge-pkcs11
+      - name: Package
+        run: scripts/package-linux.sh "$VERSION" dist
+      - name: Check that the .deb installs
+        run: |
+          apt-get install -y --no-install-recommends "./dist/licna_${VERSION}_amd64.deb"
+          ! ldd /usr/lib/licna/* | grep 'not found'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/*
+          if-no-files-found: error
+
+  arch-check:
+    name: Check the Arch package
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - run: scripts/arch-ci.sh "$VERSION" --tarball "dist/licna-v$VERSION-linux-x86_64.tar.gz"
+
+  release:
+    name: Release
+    if: github.event_name == 'push'
+    needs: [version, test, build, arch-check]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - name: Publish
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG is already published"
+            exit
+          fi
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --generate-notes --latest
+
+  apt:
+    name: Publish to apt
+    needs: [version, release]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PACKAGES_GPG_PRIVATE_KEY: ${{ secrets.PACKAGES_GPG_PRIVATE_KEY }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Publish
+        run: |
+          if [ -z "$PACKAGES_GPG_PRIVATE_KEY" ]; then
+            echo "::warning::PACKAGES_GPG_PRIVATE_KEY is not set, so apt was not updated."
+            exit
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils
+          gh release download "v$VERSION" --pattern '*.deb' --dir dist
+          scripts/apt-ci.sh "dist/licna_${VERSION}_amd64.deb"
+
+  arch:
+    name: Publish to pacman and the AUR
+    needs: [version, release]
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PACKAGES_GPG_PRIVATE_KEY: ${{ secrets.PACKAGES_GPG_PRIVATE_KEY }}
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Publish
+        run: |
+          flags=()
+          if [ -n "$PACKAGES_GPG_PRIVATE_KEY" ]; then
+            flags+=(--repo)
+          else
+            echo "::warning::PACKAGES_GPG_PRIVATE_KEY is not set, so the pacman repository was not updated."
+          fi
+          if [ -n "$AUR_SSH_PRIVATE_KEY" ]; then
+            flags+=(--aur)
+          else
+            echo "::notice::AUR_SSH_PRIVATE_KEY is not set, so the AUR was not updated."
+          fi
+          scripts/arch-ci.sh "$VERSION" "${flags[@]}"

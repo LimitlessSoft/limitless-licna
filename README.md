@@ -11,6 +11,32 @@ certificates and keys on a card through:
 
 `core/` talks to the card, and `src/` is the window for managing it.
 
+## Install
+
+For 64-bit Intel and AMD computers. Afterwards, start Lična from the app menu
+or with `licna`. Updates come with the rest of the system's.
+
+**Debian 12, Ubuntu 22.04 and newer**
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://github.com/LimitlessSoft/limitless-licna/releases/download/apt/licna.gpg | sudo tee /etc/apt/keyrings/licna.gpg >/dev/null
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/licna.gpg] https://github.com/LimitlessSoft/limitless-licna/releases/download/apt ./" | sudo tee /etc/apt/sources.list.d/licna.list
+sudo apt update && sudo apt install licna
+```
+
+**Arch, CachyOS and similar**
+
+```sh
+curl -fsSL https://github.com/LimitlessSoft/limitless-licna/releases/download/arch/licna.pub | sudo pacman-key --add -
+sudo pacman-key --lsign-key 129EEB7DE7E4153503D1E5DFF6DF711A47A002B6
+printf '\n[licna]\nServer = https://github.com/LimitlessSoft/limitless-licna/releases/download/arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu licna-bin
+```
+
+The [latest release](https://github.com/LimitlessSoft/limitless-licna/releases/latest)
+also has the `.deb` and a `.tar.gz` for other systems.
+
 ## Build and run (Linux)
 
 Needs Rust and the PC/SC library (`pcsclite`), plus `ccid` for USB readers and
@@ -31,6 +57,16 @@ cargo test --workspace
 
 Tests only use a made-up practice card and never reach a real one. The browser
 tests need NSS's `modutil`.
+
+## Releases
+
+Every push to `main` that changes more than `.md` files is tested and released
+by `.github/workflows/release.yml`. The version goes up by one patch each time;
+for a bigger step, raise `version` in `Cargo.toml`.
+
+It publishes to the apt and pacman repositories once
+`scripts/package-key.sh <backup-file>` has been run, and to the AUR once the
+`AUR_SSH_PRIVATE_KEY` secret is set.
 
 ## Status
 

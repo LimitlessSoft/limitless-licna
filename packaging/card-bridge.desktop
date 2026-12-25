@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Lična
+GenericName=Smart ID card
+Comment=Use your Serbian ID card in browsers and other programs
+Comment[sr]=Користите личну карту у прегледачима и другим програмима
+Exec=licna
+Icon=application-certificate
+Terminal=false
+Categories=Utility;Security;
+Keywords=licna;card;certificate;eid;smartcard;
+StartupWMClass=card-bridge
