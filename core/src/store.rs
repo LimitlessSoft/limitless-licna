@@ -24,7 +24,7 @@ impl Default for Settings {
 }
 
 /// An app that may use the local API. Only a hash of its key is kept.
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct AppKey {
     pub name: String,
     pub key_hash: String,
@@ -34,7 +34,7 @@ pub struct AppKey {
     pub last_used: Option<i64>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Activity {
     pub time: i64,
     pub who: String,

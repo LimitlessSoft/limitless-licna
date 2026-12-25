@@ -5,7 +5,7 @@ use crate::crypto::Hash;
 use crate::error::{Error, Result};
 use x509_parser::prelude::*;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CertInfo {
     /// Stable id for other apps: start of the SHA-256 fingerprint.
     pub id: String,

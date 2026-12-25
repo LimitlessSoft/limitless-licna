@@ -50,8 +50,9 @@ also has the `.deb` and a `.tar.gz` for other systems.
 
 ## Build and run (Linux)
 
-Needs Rust and the PC/SC library (`pcsclite`), plus `ccid` for USB readers and
-NSS's `modutil` for the buttons that set up browsers.
+Needs Rust, the PC/SC library (`pcsclite`) and a TrueType font such as Noto Sans
+or DejaVu Sans, plus `ccid` for USB readers and NSS's `modutil` for the buttons
+that set up browsers.
 
 ```sh
 cargo build
@@ -97,4 +98,6 @@ risk: a mistake in it could lock or damage your card.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The window is made with
+[limitless-ui](https://github.com/LimitlessSoft/limitless-ui), which has
+[its own license](https://github.com/LimitlessSoft/limitless-ui/blob/master/LICENSE.md).

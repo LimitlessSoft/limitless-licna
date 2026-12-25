@@ -39,8 +39,8 @@ ln -s ../lib/licna/card-bridge "$deb/usr/bin/licna"
 install -Dm644 -t "$deb/usr/share/applications" "$files/card-bridge.desktop"
 install -Dm644 "$files/LICENSE" "$deb/usr/share/doc/licna/copyright"
 
-# The window loads its graphics and input libraries while running, so they are
-# listed by hand. libnss3-tools has modutil, which sets up browsers.
+# The window loads its input libraries and a font while running, so they are
+# listed by hand. The fonts are ones it knows where to find. libnss3-tools has modutil, which sets up browsers.
 cat > "$deb/DEBIAN/control" <<CONTROL
 Package: licna
 Version: $version
@@ -50,8 +50,8 @@ Homepage: https://github.com/LimitlessSoft/limitless-licna
 Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
-Depends: libc6 (>= $glibc), libgcc-s1, libpcsclite1, pcscd, libccid, libnss3-tools, libvulkan1, libegl1, libgl1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2
-Recommends: mesa-vulkan-drivers, xdg-desktop-portal
+Depends: libc6 (>= $glibc), libgcc-s1, libpcsclite1, pcscd, libccid, libnss3-tools, fonts-dejavu-core | fonts-noto-core | fonts-liberation, libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6
+Recommends: xdg-desktop-portal
 Description: Use Serbian ID cards in browsers and other programs
  Lična lets browsers and other programs use the certificates and keys on a
  Serbian ID card, and shows what is on the card.
