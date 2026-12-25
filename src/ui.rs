@@ -6,22 +6,28 @@ mod pages;
 #[cfg(test)]
 mod tests;
 
-use crate::state::{Pending, Server, Shared, APPROVAL_TIME};
+use crate::state::{Pending, Server, Shared};
 use crate::theme::*;
-use bridge_core::card::{pin_is_valid, KeySlot};
+use crate::{clip, theme};
+use bridge_core::card::KeySlot;
 use bridge_core::crypto::{Algorithm, Hash};
 use bridge_core::readers::{self, Scanner};
 use bridge_core::{practice, Error};
-use dialogs::Dialog;
+use dialogs::{Approval, Dialog};
+use limitless_ui::prelude::{
+    Align, Backend, Color, Container, Decorations, Label, ScrollView, Sizing, Stack, Text, Toast, ToastKind, Widget,
+    Window,
+};
+use limitless_ui::Offscreen;
+use pages::View;
 pub use pages::tidy_up;
-use eframe::egui::*;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::{Cell, RefCell};
+use std::path::Path;
+use std::rc::Rc;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
-use zeroize::Zeroizing;
 
-type Pin = Zeroizing<String>;
+const SIZE: (f32, f32) = (1080.0, 740.0);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -37,27 +43,32 @@ struct Job {
     success: &'static str,
 }
 
-struct Shot {
-    path: PathBuf,
-    frame: u32,
-    saved: Arc<AtomicBool>,
-}
+/// The window. It is changed only on its own thread: others leave news in
+/// `Shared` and wake it, and `refresh` then brings it up to date.
+#[derive(Clone)]
+pub struct App(Rc<Inner>);
 
-pub struct App {
+struct Inner {
     shared: Arc<Shared>,
-    page: Page,
-    dialog: Option<Dialog>,
-    /// Put the cursor in the first field of a dialog that just opened.
-    fresh: bool,
-    error: Option<String>,
-    job: Option<Job>,
-    approval_pin: Pin,
-    approval_id: u64,
-    shot: Option<Shot>,
+    window: Window,
+    /// Everything in the window except dialogs.
+    root: Stack,
+    page: Cell<Page>,
+    nav: RefCell<Vec<(Page, NavItem)>>,
+    /// Whether other apps can connect, at the bottom left.
+    status: (Dot, Label),
+    scroll: ScrollView,
+    /// What the page on screen was made from.
+    shown: RefCell<Option<View>>,
+    /// The buttons and switches on that page.
+    controls: RefCell<Vec<(String, Box<dyn Widget>)>>,
+    dialog: RefCell<Option<Dialog>>,
+    approval: RefCell<Option<Approval>>,
+    job: RefCell<Option<Job>>,
 }
 
 /// Fills the throwaway settings used for pictures of a given page.
-pub fn prepare_picture(shared: &Arc<Shared>, show: &str) {
+fn prepare_picture(shared: &Arc<Shared>, show: &str) {
     if show == "locked" {
         for _ in 0..3 {
             let _ = readers::with_card(practice::READER, |c| c.verify_pin("0000"));
@@ -98,278 +109,234 @@ pub fn prepare_picture(shared: &Arc<Shared>, show: &str) {
     }
 }
 
+/// Saves a picture of a page or dialog, without opening a window.
+pub fn picture(shared: &Arc<Shared>, show: &str, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    const SCALE: f32 = 2.0;
+    prepare_picture(shared, show);
+    let app = App::new(shared.clone());
+    app.0.page.set(match show {
+        "apps" | "new-app" | "key" => Page::Apps,
+        "browsers" => Page::Browsers,
+        "activity" => Page::Activity,
+        _ => Page::Cards,
+    });
+    app.refresh();
+    let cert = shared.lock().certs().next().map(|(_, c)| c.clone());
+    app.open_for_picture(show, cert);
+
+    let (w, h) = ((SIZE.0 * SCALE) as u32, (SIZE.1 * SCALE) as u32);
+    let mut screen = Offscreen::new(Text::load_default()?);
+    let now = Instant::now();
+    screen.render(Backend::Cpu, &app.window(), w, h, SCALE, now)?;
+    // Again, when everything has faded in.
+    let pixels = screen.render(Backend::Cpu, &app.window(), w, h, SCALE, now + Duration::from_secs(1))?;
+
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let rgb: Vec<u8> = pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+    image::save_buffer_with_format(path, &rgb, w, h, image::ExtendedColorType::Rgb8, image::ImageFormat::Png)?;
+    Ok(())
+}
+
 impl App {
-    pub fn new(shared: Arc<Shared>, screenshot: Option<PathBuf>, show: &str) -> Self {
-        let mut app = App {
+    pub fn new(shared: Arc<Shared>) -> Self {
+        theme::apply();
+        let window = Window::new("Lična").size(SIZE.0, SIZE.1).min_size(820.0, 560.0).decorations(Decorations::System);
+        let root = Stack::horizontal()
+            .spacing(0.0)
+            .width(Sizing::Fill)
+            .height(Sizing::Fill)
+            .content_height(Sizing::Fill)
+            .content_align(Align::Start);
+        window.add(&root);
+        let app = App(Rc::new(Inner {
             shared,
-            page: match show {
-                "apps" | "new-app" | "key" => Page::Apps,
-                "browsers" => Page::Browsers,
-                "activity" => Page::Activity,
-                _ => Page::Cards,
-            },
-            dialog: None,
-            fresh: true,
-            error: None,
-            job: None,
-            approval_pin: Pin::default(),
-            approval_id: 0,
-            shot: screenshot.map(|path| Shot { path, frame: 0, saved: Default::default() }),
-        };
-        if app.shot.is_some() {
-            let cert = app.shared.lock().certs().next().map(|(_, c)| c.clone());
-            app.dialog = Dialog::for_picture(show, cert);
-        }
+            window,
+            root,
+            page: Cell::new(Page::Cards),
+            nav: RefCell::default(),
+            status: (Dot::new(), label("").size(13.5).color(SIDE_TEXT)),
+            scroll: ScrollView::new(&Area::new()),
+            shown: RefCell::default(),
+            controls: RefCell::default(),
+            dialog: RefCell::default(),
+            approval: RefCell::default(),
+            job: RefCell::default(),
+        }));
+        app.build();
+        let me = Rc::downgrade(&app.0);
+        app.0.shared.attach(limitless_ui::prelude::on_wake(move || {
+            if let Some(me) = me.upgrade() {
+                App(me).refresh();
+            }
+        }));
+        app.refresh();
         app
     }
 
-    fn open(&mut self, d: Dialog) {
-        self.dialog = Some(d);
-        self.fresh = true;
-        self.error = None;
+    pub fn window(&self) -> Window {
+        self.0.window.clone()
     }
 
-    fn close(&mut self) {
-        self.dialog = None;
-        self.error = None;
-    }
-
-    /// Runs card work in the background; a real card can take seconds.
-    fn run(&mut self, success: &'static str, work: impl FnOnce() -> Result<(), Error> + Send + 'static) {
-        let (tx, done) = mpsc::channel();
-        let shared = self.shared.clone();
-        self.error = None;
-        self.job = Some(Job { done, success });
-        std::thread::spawn(move || {
-            let _ = tx.send(work());
-            shared.look_again();
-            shared.repaint();
-        });
-    }
-
-    fn poll_job(&mut self) {
-        let Some(job) = &self.job else { return };
-        let result = match job.done.try_recv() {
-            Ok(r) => r,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(_) => Err(Error::Other("Something went wrong with the card. Try again.".into())),
-        };
-        let success = job.success;
-        self.job = None;
-        match result {
-            Ok(()) => {
-                self.close();
-                self.shared.log("Lična", success, true);
-                self.shared.toast(success, true);
-            }
-            Err(e) => {
-                self.shared.log("Lična", e.to_string(), false);
-                self.error = Some(e.to_string());
-                self.fresh = true;
-                if let Some(d) = &mut self.dialog {
-                    d.clear_pin();
-                }
+    /// Something for a widget to do. It must not keep the window alive, as the
+    /// window has the widget.
+    fn act(&self, f: impl Fn(&App) + 'static) -> impl Fn() + 'static {
+        let me = Rc::downgrade(&self.0);
+        move || {
+            if let Some(me) = me.upgrade() {
+                f(&App(me));
             }
         }
     }
 
-    /// Draws one frame of the whole window.
-    pub fn draw(&mut self, ui: &mut Ui) {
-        self.poll_job();
-        Panel::left("nav")
-            .exact_size(224.0)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(SIDE).inner_margin(Margin::symmetric(14, 20)))
-            .show(ui, |ui| self.sidebar(ui));
-        CentralPanel::default().frame(Frame::new().fill(PAGE)).show(ui, |ui| {
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                Frame::new().inner_margin(Margin::symmetric(32, 26)).show(ui, |ui| {
-                    ui.set_max_width(ui.available_width().min(880.0));
-                    match self.page {
-                        Page::Cards => self.cards(ui),
-                        Page::Apps => self.apps(ui),
-                        Page::Browsers => self.browsers(ui),
-                        Page::Activity => self.activity(ui),
-                    }
-                });
-            });
-        });
-        let ctx = ui.ctx().clone();
-        let first = self.shared.lock().pending.first().cloned();
-        match first {
-            Some(p) => self.approval(&ctx, p),
-            None => self.dialogs(&ctx),
-        }
-        self.toast(&ctx);
-    }
-
-    fn sidebar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(34.0, 24.0), Sense::hover());
-            mini_card(ui.painter(), r);
-            ui.label(RichText::new("Lična").color(PAPER).size(19.0).strong());
-        });
-        ui.add_space(18.0);
+    /// The parts that are always there.
+    fn build(&self) {
+        let name = label("Lična").wrap(false).size(19.0).bold(true).color(PAPER);
+        let side = column(8.0, &[&line(&[&CardPicture::small(), &name], None), &gap(8.0)]).height(Sizing::Fill);
         for (page, text) in [
             (Page::Cards, "My card"),
             (Page::Apps, "Connected apps"),
             (Page::Browsers, "Browsers"),
             (Page::Activity, "Activity"),
         ] {
-            let on = self.page == page;
-            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
-            r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, text));
-            let fill = if on {
-                Color32::from_rgb(0x21, 0x4E, 0x44)
-            } else if r.hovered() || r.has_focus() {
-                Color32::from_rgb(0x1A, 0x3E, 0x36)
-            } else {
-                Color32::TRANSPARENT
-            };
-            ui.painter().rect_filled(rect, 8.0, fill);
-            ui.painter().text(
-                rect.left_center() + vec2(14.0, 0.0),
-                Align2::LEFT_CENTER,
+            let item = NavItem::new(
                 text,
-                FontId::proportional(15.5),
-                if on { PAPER } else { SIDE_TEXT },
+                self.act(move |me| {
+                    me.0.page.set(page);
+                    me.0.scroll.scroll_to_top();
+                    me.refresh();
+                }),
             );
-            if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                self.page = page;
-            }
+            side.add(&item);
+            self.0.nav.borrow_mut().push((page, item));
         }
-        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-            let (dot, text) = match &self.shared.lock().server {
-                Server::On(_) => (Color32::from_rgb(0x5F, 0xD3, 0xA8), "Ready for other apps"),
-                Server::Off => (Color32::from_rgb(0x8C, 0x9B, 0x95), "App connection is off"),
-                Server::Failed(_) => (Color32::from_rgb(0xF0, 0x9A, 0x8C), "App connection failed"),
-            };
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 5.0, dot);
-                ui.label(RichText::new(text).color(SIDE_TEXT).size(13.5));
-            });
-        });
+        let rest = gap(0.0);
+        side.add(&rest);
+        side.set_grow(&rest, 1.0);
+        side.add(&line(&[&self.0.status.0, &self.0.status.1], None));
+
+        let side = Area::new().fill(SIDE).padding(14.0, 20.0).wide(224.0).with(&side);
+        self.0.root.add(&side);
+        self.0.root.add(&self.0.scroll);
+        self.0.root.set_grow(&self.0.scroll, 1.0);
     }
 
-    fn approval(&mut self, ctx: &Context, p: Pending) {
-        let fresh = self.approval_id != p.id;
-        if fresh {
-            self.approval_id = p.id;
-            self.approval_pin = Pin::default();
+    /// Brings everything on screen up to date.
+    fn refresh(&self) {
+        if self.0.shared.take_call() {
+            self.0.window.bring_to_front();
         }
-        let left = APPROVAL_TIME.saturating_sub(p.asked.elapsed()).as_secs();
-        ctx.request_repaint_after(Duration::from_millis(500));
-        dialogs::modal("approval").show(ctx, |ui| {
-            ui.set_width(460.0);
-            ui.label(RichText::new(format!("{} wants your signature", p.app)).size(19.0).strong());
-            muted(ui, "Only approve this if you asked for it just now.");
-            ui.add_space(4.0);
-            Frame::new()
-                .fill(PAGE)
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(Margin::same(14))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    muted(ui, "What the app says it's for");
-                    ui.add(Label::new(RichText::new(&p.reason).strong()).wrap());
-                    ui.add_space(4.0);
-                    muted(ui, "Signed as");
-                    ui.add(Label::new(RichText::new(&p.cert.subject).strong()).wrap());
-                });
-            let retry = p.error.is_some() && self.approval_pin.is_empty();
-            let go = dialogs::pin_field(ui, "PIN", &mut self.approval_pin, fresh || retry, !p.busy);
-            self.last_try(ui, &p.reader);
-            if let Some(e) = &p.error {
-                note(ui, BAD, BAD_SOFT, e);
-            }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let ok = pin_is_valid(&self.approval_pin) && !p.busy;
-                if primary(ui, ok, "Approve and sign").clicked() || (go && ok) {
-                    self.shared.approve(p.id, std::mem::take(&mut self.approval_pin));
-                }
-                if ui.add_enabled(!p.busy, Button::new("Decline")).clicked() {
-                    self.shared.decline(p.id);
-                }
-                if p.busy {
-                    ui.spinner();
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    muted(ui, format!("{left} s left"))
-                });
-            });
-        });
+        self.poll_job();
+        self.show_page();
+        self.show_status();
+        self.show_approval();
+        self.update_dialog();
+        self.show_toast();
     }
 
-    fn toast(&mut self, ctx: &Context) {
-        const SHOWN: Duration = Duration::from_secs(4);
-        let (text, ok) = {
-            let mut g = self.shared.lock();
-            match &g.toast {
-                Some((t, ok, since)) if since.elapsed() <= SHOWN => (t.clone(), *ok),
-                _ => {
-                    g.toast = None;
-                    return;
+    /// Makes the page again if what it shows has changed.
+    fn show_page(&self) {
+        let page = self.0.page.get();
+        for (p, item) in self.0.nav.borrow().iter() {
+            item.set_on(*p == page);
+        }
+        let view = self.look(page);
+        if self.0.shown.borrow().as_ref() == Some(&view) {
+            return;
+        }
+        let focused = place_of_focus(&self.0.controls.borrow());
+        take_controls();
+        let content = self.page(&view);
+        self.0.controls.replace(take_controls());
+        *self.0.shown.borrow_mut() = Some(view);
+        self.0.scroll.set_content(&Area::new().padding(32.0, 26.0).wide(944.0).with(&content));
+        // Someone using the keyboard stays on the button they were on.
+        if let Some((name, nth)) = focused {
+            let controls = self.0.controls.borrow();
+            if let Some((_, w)) = controls.iter().filter(|(n, _)| *n == name).nth(nth) {
+                if w.focusable() {
+                    w.focus();
                 }
             }
+        }
+    }
+
+    fn show_status(&self) {
+        let (dot, text) = match &self.0.shared.lock().server {
+            Server::On(_) => (Color::rgb(0x5FD3A8), "Ready for other apps"),
+            Server::Off => (Color::rgb(0x8C9B95), "App connection is off"),
+            Server::Failed(_) => (Color::rgb(0xF09A8C), "App connection failed"),
         };
-        ctx.request_repaint_after(Duration::from_millis(300));
-        Area::new(Id::unique("toast"))
-            .order(Order::Tooltip)
-            .anchor(Align2::RIGHT_BOTTOM, vec2(-24.0, -24.0))
-            .show(ctx, |ui| {
-                Frame::new()
-                    .fill(if ok { SIDE } else { BAD })
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::symmetric(16, 11))
-                    .show(ui, |ui| ui.label(RichText::new(text).color(PAPER)));
-            });
+        self.0.status.0.set(dot);
+        self.0.status.1.set_text(text);
     }
 
-    fn picture(&mut self, ctx: &Context) {
-        let Some(s) = &mut self.shot else { return };
-        ctx.request_repaint();
-        s.frame += 1;
-        if s.saved.load(Ordering::SeqCst) {
-            ctx.send_viewport_cmd(ViewportCommand::Close);
-        } else if s.frame == 120 {
-            let (path, saved, again) = (s.path.clone(), s.saved.clone(), ctx.clone());
-            let done = move |img: Arc<ColorImage>| {
-                if let Err(e) = save_png(&path, &img) {
-                    eprintln!("couldn't save the picture: {e}");
-                    std::process::exit(1);
+    fn show_toast(&self) {
+        let Some((text, ok)) = self.0.shared.lock().toast.take() else { return };
+        let kind = if ok { ToastKind::Success } else { ToastKind::Error };
+        // One at a time: the next takes the place of the last.
+        Toast::new(text).kind(kind).id("toast").show(&self.0.window);
+    }
+
+    fn copy(&self, text: &str, done: &str) {
+        match clip::copy(text) {
+            Ok(()) => self.0.shared.toast(done, true),
+            Err(e) => self.0.shared.toast(format!("Couldn't copy: {e}"), false),
+        }
+    }
+
+    /// Runs card work in the background; a real card can take seconds.
+    fn run(&self, success: &'static str, work: impl FnOnce() -> Result<(), Error> + Send + 'static) {
+        let (tx, done) = mpsc::channel();
+        let shared = self.0.shared.clone();
+        *self.0.job.borrow_mut() = Some(Job { done, success });
+        std::thread::spawn(move || {
+            // Also wakes the window if the work panics.
+            struct Wake(Arc<Shared>);
+            impl Drop for Wake {
+                fn drop(&mut self) {
+                    self.0.look_again();
+                    self.0.repaint();
                 }
-                saved.store(true, Ordering::SeqCst);
-                again.request_repaint();
+            }
+            let _wake = Wake(shared);
+            let tx = tx;
+            let _ = tx.send(work());
+        });
+    }
+
+    fn poll_job(&self) {
+        let (result, success) = {
+            let mut slot = self.0.job.borrow_mut();
+            let Some(job) = &*slot else { return };
+            let result = match job.done.try_recv() {
+                Ok(r) => r,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(_) => Err(Error::Other("Something went wrong with the card. Try again.".into())),
             };
-            ctx.send_viewport_cmd(ViewportCommand::Screenshot(ScreenshotCallback::new(done)));
+            let success = job.success;
+            *slot = None;
+            (result, success)
+        };
+        match result {
+            Ok(()) => {
+                self.close_dialog();
+                self.0.shared.log("Lična", success, true);
+                self.0.shared.toast(success, true);
+            }
+            Err(e) => {
+                self.0.shared.log("Lična", e.to_string(), false);
+                self.dialog_refused(&e.to_string());
+            }
         }
     }
 }
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.draw(ui);
-        let ctx = ui.ctx().clone();
-        self.picture(&ctx);
-    }
-}
-
-fn save_png(path: &std::path::Path, img: &ColorImage) -> Result<(), Box<dyn std::error::Error>> {
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
-    }
-    let [w, h] = img.resolution();
-    let bytes: Vec<u8> = img.pixels().iter().flat_map(|p| [p.r(), p.g(), p.b(), 255]).collect();
-    image::save_buffer_with_format(
-        path,
-        &bytes,
-        w as u32,
-        h as u32,
-        image::ExtendedColorType::Rgba8,
-        image::ImageFormat::Png,
-    )?;
-    Ok(())
+/// Which control has the keyboard: its name, and how many with that name come
+/// before it.
+fn place_of_focus(controls: &[(String, Box<dyn Widget>)]) -> Option<(String, usize)> {
+    let i = controls.iter().position(|(_, w)| w.has_focus())?;
+    let name = &controls[i].0;
+    Some((name.clone(), controls[..i].iter().filter(|(n, _)| n == name).count()))
 }
