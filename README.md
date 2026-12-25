@@ -82,6 +82,11 @@ haven't been tried. Flatpak and Snap browsers aren't supported yet. Changing
 PINs, making or deleting keys, and everything on Windows have not been tried
 with a real card.
 
+## Warranty disclaimer
+
+Lična is provided *as is*, without warranty of any kind. You use it at your own
+risk: a mistake in it could lock or damage your card.
+
 ## License
 
 [MIT](LICENSE)
