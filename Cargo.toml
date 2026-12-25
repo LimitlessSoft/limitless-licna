@@ -12,7 +12,7 @@ default-run = "card-bridge"
 
 [dependencies]
 bridge-core = { path = "core" }
-limitless-ui = { version = "0.3", default-features = false }
+limitless-ui = { version = "0.3.1", default-features = false }
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 tiny_http = "0.12"
 serde = { version = "1", features = ["derive"] }

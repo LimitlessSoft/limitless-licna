@@ -99,5 +99,6 @@ risk: a mistake in it could lock or damage your card.
 ## License
 
 [MIT](LICENSE). The window is made with
-[limitless-ui](https://github.com/LimitlessSoft/limitless-ui), which has
+[limitless-ui](https://github.com/LimitlessSoft/limitless-ui), which is free in
+open source projects like this one, under
 [its own license](https://github.com/LimitlessSoft/limitless-ui/blob/master/LICENSE.md).

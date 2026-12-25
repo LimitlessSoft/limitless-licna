@@ -1595,9 +1595,9 @@ dependencies = [
 
 [[package]]
 name = "limitless-ui"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c650b091462a225a832d62851a1a8a4c48832c5cb4dc701033c6944475912dd8"
+checksum = "f36bdf3425dc6e5651ba9c829d838b4ccd3e4f8f6a027ad4441ae229fb81153d"
 dependencies = [
  "ab_glyph",
  "jni",
