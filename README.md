@@ -78,3 +78,7 @@ Chromium, LibreWolf, Zen, Waterfox and Floorp are set up the same way, but
 haven't been tried. Flatpak and Snap browsers aren't supported yet. Changing
 PINs, making or deleting keys, and everything on Windows have not been tried
 with a real card.
+
+## License
+
+[MIT](LICENSE)
