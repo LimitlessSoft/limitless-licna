@@ -2,13 +2,14 @@
 
 mod api;
 mod browsers;
+mod clip;
 mod service;
 mod state;
 mod theme;
 mod ui;
 
 use bridge_core::store::Settings;
-use eframe::egui;
+use limitless_ui::prelude::{run, set_app_id, Backend, Text};
 use state::Shared;
 use std::path::PathBuf;
 
@@ -37,60 +38,44 @@ fn args() -> Args {
     a
 }
 
-fn main() -> eframe::Result {
+/// The toolkit knows where the usual fonts are. Where there is none of those,
+/// the system is asked for its own.
+fn find_font() {
+    if Text::load_default().is_ok() {
+        return;
+    }
+    let ask = std::process::Command::new("fc-match").args(["-f", "%{file}", "sans:fontformat=TrueType"]).output();
+    if let Ok(out) = ask {
+        std::env::set_var("LIMITLESS_UI_FONT", String::from_utf8_lossy(&out.stdout).trim());
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = args();
-    let shot = args.screenshot.is_some();
-    if shot {
+    find_font();
+    if let Some(path) = args.screenshot {
         // Pictures use a throwaway practice card and never touch the person's settings.
         let dir = std::env::temp_dir().join(format!("card-bridge-shot-{}", std::process::id()));
         std::env::set_var("CARD_BRIDGE_HOME", dir);
         // Only pages that need a card get the practice card.
         std::env::set_var(bridge_core::readers::PRACTICE_ONLY, if args.show.is_empty() { "none" } else { "1" });
+        let shared = Shared::new(Settings::load());
+        if shared.lock().settings.api_enabled {
+            api::start(&shared);
+        }
+        let saved = ui::picture(&shared, &args.show, &path);
+        let _ = std::fs::remove_dir_all(bridge_core::store::folder());
+        return saved;
     }
 
     let shared = Shared::new(Settings::load());
-    if shot {
-        ui::prepare_picture(&shared, &args.show);
-    } else {
-        ui::tidy_up();
-    }
+    ui::tidy_up();
     if shared.lock().settings.api_enabled {
         api::start(&shared);
     }
-
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Lična")
-        .with_app_id("card-bridge")
-        .with_inner_size([1080.0, 740.0])
-        .with_min_inner_size([820.0, 560.0]);
-    if shot {
-        viewport = viewport.with_active(false);
-        if cfg!(windows) {
-            viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
-        }
-    }
-    #[allow(unused_mut)]
-    let mut options = eframe::NativeOptions { viewport, ..Default::default() };
-    #[cfg(target_os = "macos")]
-    if shot {
-        options.event_loop_builder = Some(Box::new(|b| {
-            use winit::platform::macos::EventLoopBuilderExtMacOS;
-            b.with_activate_ignoring_other_apps(false);
-        }));
-    }
-
-    let result = eframe::run_native(
-        "Lična",
-        options,
-        Box::new(move |cc| {
-            theme::apply(&cc.egui_ctx);
-            shared.attach(cc.egui_ctx.clone());
-            shared.watch_readers();
-            Ok(Box::new(ui::App::new(shared, args.screenshot, &args.show)))
-        }),
-    );
-    if shot {
-        let _ = std::fs::remove_dir_all(bridge_core::store::folder());
-    }
-    result
+    set_app_id("card-bridge");
+    clip::connect();
+    let app = ui::App::new(shared.clone());
+    shared.watch_readers();
+    run(app.window(), &[Backend::Cpu])
 }

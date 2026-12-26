@@ -2,57 +2,111 @@
 //! practice card in a temporary folder.
 
 use super::*;
-use crate::{api, theme};
+use crate::api;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use bridge_core::store::{self, Settings};
-use egui_kittest::{kittest::{NodeT, Queryable}, Harness};
+use limitless_ui::prelude::{Action, Key, Point, WidgetBase};
+use limitless_ui::ui::widget::WidgetClone;
+use seen::Kind;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
-fn type_in(h: &mut Harness<'_, App>, label: &str, text: &str) {
-    // A dialog re-centres when a message appears in it; let it settle.
-    for _ in 0..3 {
-        h.step();
-    }
-    let find = |h: &Harness<'_, App>| {
-        h.get_all_by_label(label)
-            .find(|n| matches!(n.accesskit_node().role(), Role::TextInput | Role::PasswordInput))
-            .map(|n| n.rect().center())
-    };
-    let at = find(h).unwrap_or_else(|| panic!("no field {label}"));
-    h.event(Event::PointerMoved(at));
-    for pressed in [true, false] {
-        h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-    }
-    h.step();
-    h.event(Event::Text(text.into()));
-    h.step();
+/// The window, drawn in memory instead of on a screen.
+struct Screen {
+    app: App,
+    out: Offscreen,
 }
 
-fn click(h: &mut Harness<'_, App>, label: &str) {
-    for _ in 0..3 {
-        h.step();
+impl Screen {
+    /// Lets one frame pass: news from other threads, timers, layout, drawing.
+    fn step(&mut self) {
+        let now = Instant::now();
+        self.out.advance(now);
+        let (w, h) = (SIZE.0 as u32, SIZE.1 as u32);
+        self.out.render(Backend::Cpu, &self.app.window(), w, h, 1.0, now).unwrap();
     }
-    h.get_by_role_and_label(Role::Button, label).click();
-    h.step();
-    h.step();
-}
 
-/// Steps until a text is on screen; card work happens on other threads.
-fn wait(h: &mut Harness<'_, App>, text: &str) {
-    for _ in 0..400 {
-        h.step();
-        if h.query_all_by_label_contains(text).next().is_some() {
-            return;
+    /// What gets the mouse: the dialog that is open, or else the page.
+    fn top(&self) -> Box<dyn Widget> {
+        match (&*self.app.0.approval.borrow(), &*self.app.0.dialog.borrow()) {
+            (Some(a), _) => a.window().clone_box(),
+            (None, Some(d)) => d.window().clone_box(),
+            _ => self.app.0.root.clone_box(),
         }
-        std::thread::sleep(Duration::from_millis(15));
     }
-    let seen: Vec<_> = h
-        .query_all_by_label_contains("")
-        .filter_map(|n| n.accesskit_node().label().or(n.accesskit_node().value()))
-        .collect();
-    panic!("never saw: {text}\non screen: {seen:#?}");
+
+    /// Everything with a name in what gets the mouse, in the order it was made.
+    fn on_screen(&self) -> Vec<(Kind, String, Box<dyn Widget>)> {
+        fn walk(w: &dyn Widget, all: &mut HashSet<*const WidgetBase>) {
+            all.insert(w.base());
+            if let Some(c) = w.as_container() {
+                c.children().for_each(|w| walk(w, all));
+            }
+        }
+        let mut there = HashSet::new();
+        walk(&*self.top(), &mut there);
+        seen::ALL.with(|a| {
+            let a = a.borrow();
+            let here = a.iter().filter(|s| there.contains(&(s.widget.base() as *const _)));
+            here.map(|s| (s.kind, (s.name)(), s.widget.clone_box())).collect()
+        })
+    }
+
+    fn texts(&self) -> Vec<String> {
+        let mut all: Vec<_> = self.on_screen().into_iter().map(|(_, name, _)| name).collect();
+        all.extend(Toast::find(&self.app.window(), "toast").map(|t| t.text()));
+        all
+    }
+
+    /// The first of a kind with this name, scrolled to where it can be clicked.
+    fn find(&mut self, kind: Kind, name: &str) -> Box<dyn Widget> {
+        let hit = self.on_screen().into_iter().find(|(k, n, _)| *k == kind && n == name);
+        let Some((.., w)) = hit else { panic!("no {kind:?} {name}\non screen: {:#?}", self.texts()) };
+        self.app.0.scroll.scroll_into_view(&*w);
+        self.step();
+        w
+    }
+
+    /// A click in the middle of it, through whatever is on top there.
+    fn press(&mut self, kind: Kind, name: &str) {
+        self.step();
+        let r = self.find(kind, name).rect();
+        let at = Point::new(r.x + r.w.min(100.0) / 2.0, r.y + r.h / 2.0);
+        let mut todo: Vec<Action> = vec![];
+        self.top().click(at, at, &mut todo);
+        assert!(!todo.is_empty(), "nothing to click at {name}");
+        todo.into_iter().for_each(|f| f());
+        self.step();
+    }
+
+    fn click(&mut self, name: &str) {
+        self.press(Kind::Control, name);
+    }
+
+    /// One key at a time, to whatever has the keyboard after clicking the box.
+    fn type_in(&mut self, name: &str, text: &str) {
+        self.press(Kind::Field, name);
+        let field = self.find(Kind::Field, name);
+        assert!(field.has_focus(), "{name} didn't take the keyboard");
+        for c in text.chars() {
+            field.key(&Key::Text(c.into()));
+        }
+        self.step();
+    }
+
+    /// Lets time pass until a text is on screen; card work happens on other threads.
+    fn wait(&mut self, text: &str) {
+        for _ in 0..400 {
+            self.step();
+            if self.texts().iter().any(|t| t.contains(text)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        panic!("never saw: {text}\non screen: {:#?}", self.texts());
+    }
 }
 
 struct Client {
@@ -92,33 +146,30 @@ fn the_whole_program() {
         Server::On(p) => p,
         _ => panic!("the API didn't start"),
     };
-    let app = App::new(shared.clone(), None, "");
-    let mut h = Harness::builder()
-        .with_size(vec2(1080.0, 740.0))
-        .build_ui_state(|ui, app: &mut App| app.draw(ui), app);
-    theme::apply(&h.ctx);
-    shared.attach(h.ctx.clone());
+    crate::find_font();
+    let out = Offscreen::new(Text::load_default().unwrap());
+    let mut h = Screen { app: App::new(shared.clone()), out };
 
     // My card: wrong PIN, right PIN.
-    wait(&mut h, "3 PIN tries left");
-    click(&mut h, "Check PIN");
-    type_in(&mut h, "PIN", "99ab99");
-    click(&mut h, "Check");
-    wait(&mut h, "Wrong PIN. 2 tries left.");
-    type_in(&mut h, "PIN", "1234");
-    click(&mut h, "Check");
-    wait(&mut h, "PIN is right");
-    wait(&mut h, "3 PIN tries left");
+    h.wait("3 PIN tries left");
+    h.click("Check PIN");
+    h.type_in("PIN", "99ab99");
+    h.click("Check");
+    h.wait("Wrong PIN. 2 tries left.");
+    h.type_in("PIN", "1234");
+    h.click("Check");
+    h.wait("PIN is right");
+    h.wait("3 PIN tries left");
 
     // Connected apps: make a key through the window.
-    click(&mut h, "Connected apps");
-    click(&mut h, "Connect an app");
-    type_in(&mut h, "Name", "Test app");
-    type_in(&mut h, "Website address, if it runs in a browser", "https://portal.example/");
-    click(&mut h, "Create key");
-    wait(&mut h, "Key for Test app");
-    let key = h.get_by_label_contains("cb_").accesskit_node().value().unwrap();
-    click(&mut h, "Done");
+    h.click("Connected apps");
+    h.click("Connect an app");
+    h.type_in("Name", "Test app");
+    h.type_in("Website address, if it runs in a browser", "https://portal.example/");
+    h.click("Create key");
+    h.wait("Key for Test app");
+    let key = h.texts().into_iter().find(|t| t.starts_with("cb_")).unwrap();
+    h.click("Done");
     let saved = std::fs::read_to_string(store::folder().join("settings.json")).unwrap();
     assert!(!saved.contains(&key), "the key itself must not be stored");
 
@@ -152,17 +203,17 @@ fn the_whole_program() {
         let ask = json!({ "certificate_id": id, "algorithm": name, "data": "aGVsbG8=", "reason": reason });
         let c = me.clone();
         let asking = std::thread::spawn(move || c.call("POST", "/v1/sign", "", &ask.to_string()));
-        wait(&mut h, &reason);
+        h.wait(&reason);
         if n == 0 {
             // A second request can't pile up, and a typo doesn't end the first.
             let again = json!({ "certificate_id": id, "data": "aGk=" }).to_string();
             assert_eq!(me.call("POST", "/v1/sign", "", &again).0, 429);
-            type_in(&mut h, "PIN", "1111");
-            click(&mut h, "Approve and sign");
-            wait(&mut h, "Wrong PIN. 2 tries left.");
+            h.type_in("PIN", "1111");
+            h.click("Approve and sign");
+            h.wait("Wrong PIN. 2 tries left.");
         }
-        type_in(&mut h, "PIN", "1234");
-        click(&mut h, "Approve and sign");
+        h.type_in("PIN", "1234");
+        h.click("Approve and sign");
         for _ in 0..400 {
             if asking.is_finished() {
                 break;
@@ -182,45 +233,42 @@ fn the_whole_program() {
     let ask = json!({ "certificate_id": list[0]["id"], "data": "aGk=", "reason": "Unwanted" }).to_string();
     let c = me.clone();
     let asking = std::thread::spawn(move || c.call("POST", "/v1/sign", "", &ask));
-    wait(&mut h, "Unwanted");
-    click(&mut h, "Decline");
+    h.wait("Unwanted");
+    h.click("Decline");
     let (status, r) = asking.join().unwrap();
     assert_eq!((status, r["error"]["code"].as_str()), (403, Some("declined")));
 
     // Activity has it all; then the app is removed and its key stops working.
-    click(&mut h, "Activity");
-    wait(&mut h, "Signed: Contract 5");
-    wait(&mut h, "Signature declined by you");
-    click(&mut h, "Connected apps");
-    click(&mut h, "Remove");
-    click(&mut h, "Remove app");
+    h.click("Activity");
+    h.wait("Signed: Contract 5");
+    h.wait("Signature declined by you");
+    h.click("Connected apps");
+    h.click("Remove");
+    h.click("Remove app");
     assert_eq!(me.call("GET", "/v1/certificates", "", "").0, 401);
 
     // Signing test, then locking and resetting the practice card.
-    click(&mut h, "My card");
-    h.get_all_by_role_and_label(Role::Button, "Try signing").next().unwrap().click();
-    h.step();
-    h.step();
-    type_in(&mut h, "PIN", "1234");
-    click(&mut h, "Sign test text");
-    wait(&mut h, "Test signature worked");
-    click(&mut h, "Check PIN");
+    h.click("My card");
+    h.click("Try signing");
+    h.type_in("PIN", "1234");
+    h.click("Sign test text");
+    h.wait("Test signature worked");
+    h.click("Check PIN");
     for (pin, says) in [("0000", "2 tries left"), ("0001", "This is your last try"), ("0002", "locked after too many")] {
-        type_in(&mut h, "PIN", pin);
-        click(&mut h, "Check");
-        wait(&mut h, says);
+        h.type_in("PIN", pin);
+        h.click("Check");
+        h.wait(says);
     }
-    click(&mut h, "Cancel");
-    wait(&mut h, "PIN locked");
+    h.click("Cancel");
+    h.wait("PIN locked");
     readers::reset_practice().unwrap();
     shared.look_again();
-    wait(&mut h, "3 PIN tries left");
+    h.wait("3 PIN tries left");
 
     // Switching the connection off really closes the door.
-    click(&mut h, "Connected apps");
-    h.get_by_role_and_label(Role::Switch, "App connection").click();
-    h.step();
-    wait(&mut h, "No app can reach the card");
+    h.click("Connected apps");
+    h.click("App connection");
+    h.wait("No app can reach the card");
     std::thread::sleep(Duration::from_millis(300));
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
 

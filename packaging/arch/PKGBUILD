@@ -13,12 +13,12 @@ url='https://github.com/LimitlessSoft/limitless-licna'
 license=('MIT')
 provides=('licna')
 conflicts=('licna')
-# The window loads its graphics and input libraries while running, so namcap
+# The window loads its input libraries and a font while running, so namcap
 # can't see them. nss has modutil, which sets up browsers.
 depends=(
   'glibc' 'libgcc' 'pcsclite' 'ccid' 'nss'
-  'vulkan-icd-loader' 'libglvnd' 'wayland' 'libxkbcommon' 'libxkbcommon-x11'
-  'libx11' 'libxcursor' 'libxi' 'libxrandr'
+  'ttf-dejavu' 'wayland' 'libxkbcommon' 'libxkbcommon-x11'
+  'libx11' 'libxcb' 'libxcursor' 'libxi'
 )
 optdepends=(
   'polkit: turn on card readers from the window'

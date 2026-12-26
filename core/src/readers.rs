@@ -10,20 +10,20 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::sync::Mutex;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Reader {
     pub name: String,
     pub card: CardState,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CardState {
     Empty,
     Ready(CardView),
     Problem(Error),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CardView {
     pub certs: Vec<CertInfo>,
     pub tries_left: Option<u8>,

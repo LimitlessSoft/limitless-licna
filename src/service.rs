@@ -17,7 +17,7 @@ pub enum Fix {
 }
 
 /// What this computer has, as far as card readers go.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Computer {
     pub can_turn_on: bool,
     pub driver_missing: bool,

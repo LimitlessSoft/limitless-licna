@@ -4,6 +4,8 @@ use bridge_core::crypto::Algorithm;
 use bridge_core::readers::{CardState, Reader, Scanner};
 use bridge_core::store::Settings;
 use bridge_core::{readers, CertInfo, Error};
+use limitless_ui::prelude::Waker;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -13,7 +15,10 @@ pub const APPROVAL_TIME: Duration = Duration::from_secs(120);
 pub struct Shared {
     inner: Mutex<Inner>,
     wake: Condvar,
-    ctx: OnceLock<eframe::egui::Context>,
+    /// Has the window look at the news. Unset until there is a window.
+    window: OnceLock<Waker>,
+    /// An app needs an answer, so the window should come forward.
+    calling: AtomicBool,
 }
 
 pub struct Inner {
@@ -23,7 +28,8 @@ pub struct Inner {
     pub scanned: bool,
     pub pending: Vec<Pending>,
     pub server: Server,
-    pub toast: Option<(String, bool, Instant)>,
+    /// A message the window has yet to show, and whether it is good news.
+    pub toast: Option<(String, bool)>,
     next_id: u64,
     look_again: bool,
     /// While the computer is being made ready for card readers.
@@ -74,7 +80,8 @@ impl Shared {
                 fixing: false,
             }),
             wake: Condvar::new(),
-            ctx: OnceLock::new(),
+            window: OnceLock::new(),
+            calling: AtomicBool::new(false),
         })
     }
 
@@ -82,25 +89,26 @@ impl Shared {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn attach(&self, ctx: eframe::egui::Context) {
-        let _ = self.ctx.set(ctx);
+    pub fn attach(&self, window: Waker) {
+        let _ = self.window.set(window);
     }
 
+    /// Has the window show what changed.
     pub fn repaint(&self) {
-        if let Some(c) = self.ctx.get() {
-            c.request_repaint();
+        if let Some(w) = self.window.get() {
+            w.wake();
         }
     }
 
     /// Brings the window forward when an app needs an answer.
     pub fn call_person(&self) {
-        use eframe::egui::{UserAttentionType, ViewportCommand as V};
-        if let Some(c) = self.ctx.get() {
-            c.send_viewport_cmd(V::Minimized(false));
-            c.send_viewport_cmd(V::Focus);
-            c.send_viewport_cmd(V::RequestUserAttention(UserAttentionType::Critical));
-            c.request_repaint();
-        }
+        self.calling.store(true, Ordering::Release);
+        self.repaint();
+    }
+
+    /// Whether `call_person` was used since the last time this was asked.
+    pub fn take_call(&self) -> bool {
+        self.calling.swap(false, Ordering::AcqRel)
     }
 
     /// Re-reads every card, for example after a PIN was used.
@@ -110,7 +118,7 @@ impl Shared {
     }
 
     pub fn toast(&self, text: impl Into<String>, ok: bool) {
-        self.lock().toast = Some((text.into(), ok, Instant::now()));
+        self.lock().toast = Some((text.into(), ok));
         self.repaint();
     }
 
@@ -119,7 +127,7 @@ impl Shared {
         let mut g = self.lock();
         let r = f(&mut g.settings);
         if let Err(e) = g.settings.save() {
-            g.toast = Some((e.to_string(), false, Instant::now()));
+            g.toast = Some((e.to_string(), false));
         }
         drop(g);
         self.repaint();
