@@ -15,8 +15,8 @@ use bridge_core::readers::{self, Scanner};
 use bridge_core::{practice, Error};
 use dialogs::{Approval, Dialog};
 use limitless_ui::prelude::{
-    Align, Backend, Color, Container, Decorations, Label, ScrollView, Sizing, Stack, Text, Toast, ToastKind, Widget,
-    Window,
+    Align, Backend, Badge, Color, Container, Decorations, Justify, Label, NavItem, ScrollView, Sizing, Stack, Text,
+    Toast, ToastKind, Widget, Window,
 };
 use limitless_ui::Offscreen;
 use pages::View;
@@ -56,7 +56,7 @@ struct Inner {
     page: Cell<Page>,
     nav: RefCell<Vec<(Page, NavItem)>>,
     /// Whether other apps can connect, at the bottom left.
-    status: (Dot, Label),
+    status: (Badge, Label),
     scroll: ScrollView,
     /// What the page on screen was made from.
     shown: RefCell<Option<View>>,
@@ -156,8 +156,8 @@ impl App {
             root,
             page: Cell::new(Page::Cards),
             nav: RefCell::default(),
-            status: (Dot::new(), label("").size(13.5).color(SIDE_TEXT)),
-            scroll: ScrollView::new(&Area::new()),
+            status: (Badge::dot(), label("").size(13.5).color(SIDE_TEXT)),
+            scroll: ScrollView::new(&gap(0.0)),
             shown: RefCell::default(),
             controls: RefCell::default(),
             dialog: RefCell::default(),
@@ -193,30 +193,30 @@ impl App {
     /// The parts that are always there.
     fn build(&self) {
         let name = label("Lična").wrap(false).size(19.0).bold(true).color(PAPER);
-        let side = column(8.0, &[&line(&[&CardPicture::small(), &name], None), &gap(8.0)]).height(Sizing::Fill);
+        let top = column(8.0, &[&line(&[&small_card(), &name], None), &gap(8.0)]);
         for (page, text) in [
             (Page::Cards, "My card"),
             (Page::Apps, "Connected apps"),
             (Page::Browsers, "Browsers"),
             (Page::Activity, "Activity"),
         ] {
-            let item = NavItem::new(
-                text,
-                self.act(move |me| {
-                    me.0.page.set(page);
-                    me.0.scroll.scroll_to_top();
-                    me.refresh();
-                }),
-            );
-            side.add(&item);
+            let item = NavItem::new(text).colors(NAV);
+            let go = self.act(move |me| {
+                me.0.page.set(page);
+                me.0.scroll.scroll_to_top();
+                me.refresh();
+            });
+            item.on_click(move |_| go());
+            #[cfg(test)]
+            seen::add(seen::Kind::Control, || text.to_owned(), &item);
+            top.add(&item);
             self.0.nav.borrow_mut().push((page, item));
         }
-        let rest = gap(0.0);
-        side.add(&rest);
-        side.set_grow(&rest, 1.0);
-        side.add(&line(&[&self.0.status.0, &self.0.status.1], None));
-
-        let side = Area::new().fill(SIDE).padding(14.0, 20.0).wide(224.0).with(&side);
+        let status = line(&[&self.0.status.0, &self.0.status.1], None);
+        let side = Stack::vertical().width(Sizing::Fixed(224.0)).height(Sizing::Fill).padding(16.0);
+        let side = side.background(SIDE).radius(0.0).justify(Justify::SpaceBetween);
+        side.add(&top);
+        side.add(&status);
         self.0.root.add(&side);
         self.0.root.add(&self.0.scroll);
         self.0.root.set_grow(&self.0.scroll, 1.0);
@@ -239,7 +239,7 @@ impl App {
     fn show_page(&self) {
         let page = self.0.page.get();
         for (p, item) in self.0.nav.borrow().iter() {
-            item.set_on(*p == page);
+            item.set_selected(*p == page);
         }
         let view = self.look(page);
         if self.0.shown.borrow().as_ref() == Some(&view) {
@@ -250,7 +250,9 @@ impl App {
         let content = self.page(&view);
         self.0.controls.replace(take_controls());
         *self.0.shown.borrow_mut() = Some(view);
-        self.0.scroll.set_content(&Area::new().padding(32.0, 26.0).wide(944.0).with(&content));
+        let whole = Stack::vertical().width(Sizing::Fill).max_width(944.0).padding(28.0);
+        whole.add(&content);
+        self.0.scroll.set_content(&whole);
         // Someone using the keyboard stays on the button they were on.
         if let Some((name, nth)) = focused {
             let controls = self.0.controls.borrow();
@@ -268,7 +270,7 @@ impl App {
             Server::Off => (Color::rgb(0x8C9B95), "App connection is off"),
             Server::Failed(_) => (Color::rgb(0xF09A8C), "App connection failed"),
         };
-        self.0.status.0.set(dot);
+        let _ = self.0.status.0.clone().color(dot);
         self.0.status.1.set_text(text);
     }
 

@@ -9,7 +9,7 @@ use bridge_core::crypto::{Algorithm, Hash};
 use bridge_core::readers::{self, CardState};
 use bridge_core::{practice, CertInfo};
 use limitless_ui::prelude::{
-    self as ui, every, Align, Button, Container, DialogSize, Label, Loader, Sizing, Stack, TextBox, Timer, Widget,
+    self as ui, every, Alert, Align, Button, Container, DialogSize, Loader, Sizing, Stack, TextBox, Timer, Widget,
 };
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -33,9 +33,9 @@ pub(super) struct NewApp {
     window: ui::Dialog,
     name: TextBox,
     site: TextBox,
-    bad_site: Area,
-    taken: Area,
-    error: (Area, Label),
+    bad_site: Alert,
+    taken: Alert,
+    error: Alert,
     main: Button,
 }
 
@@ -44,8 +44,8 @@ pub(super) struct PinForm {
     window: ui::Dialog,
     reader: String,
     pin: TextBox,
-    last_try: Area,
-    error: (Area, Label),
+    last_try: Alert,
+    error: Alert,
     main: Button,
     other: Button,
     spinner: Loader,
@@ -88,10 +88,10 @@ fn window(width: f32, content: &dyn Widget) -> ui::Dialog {
         .close_on_backdrop(true)
 }
 
-fn hidden_note(text: &str) -> (Area, Label) {
-    let n = note(BAD, BAD_SOFT, text);
-    n.0.set_visible(false);
-    n
+fn hidden_problem(text: &str) -> Alert {
+    let a = problem(text);
+    a.set_visible(false);
+    a
 }
 
 /// A text box with its name above it.
@@ -110,14 +110,14 @@ fn field(name: &str, b: &TextBox) -> Stack {
 impl PinForm {
     fn new(reader: &str, width: f32, top: &Stack, main: Button, other: Button) -> Self {
         let pin = TextBox::new().width(180.0).password(true).digits_only().max_length(8);
-        let last_try = hidden_note("This is your last try. If this PIN is wrong, the card locks.").0;
-        let error = hidden_note("");
+        let last_try = hidden_problem("This is your last try. If this PIN is wrong, the card locks.");
+        let error = hidden_problem("");
         let spinner = Loader::new().size(18.0);
         spinner.set_visible(false);
         main.set_enabled(false);
         let rest = gap(0.0);
         let row = line(&[&main, &other, &spinner, &rest], Some(3));
-        for w in [&field("PIN", &pin) as &dyn Widget, &last_try, &error.0, &gap(4.0), &row] {
+        for w in [&field("PIN", &pin) as &dyn Widget, &last_try, &error, &gap(4.0), &row] {
             top.add(w);
         }
         let window = window(width, top).initial_focus(&pin);
@@ -141,9 +141,9 @@ impl PinForm {
     }
 
     fn say(&self, error: Option<&str>) {
-        self.error.0.set_visible(error.is_some());
-        if self.error.1.text() != error.unwrap_or_default() {
-            self.error.1.set_text(error.unwrap_or_default());
+        self.error.set_visible(error.is_some());
+        if self.error.message() != error.unwrap_or_default() {
+            self.error.set_message(error.unwrap_or_default());
         }
     }
 
@@ -291,9 +291,9 @@ impl App {
     pub(super) fn new_app(&self) {
         let name = TextBox::new().width(420.0).placeholder("Invoice desk").max_length(40);
         let site = TextBox::new().width(420.0).placeholder("https://portal.example").max_length(200);
-        let bad_site = hidden_note("Use only the start of the address, like https://portal.example").0;
-        let taken = hidden_note("There is already an app with this name.").0;
-        let error = hidden_note("");
+        let bad_site = hidden_problem("Use only the start of the address, like https://portal.example");
+        let taken = hidden_problem("There is already an app with this name.");
+        let error = hidden_problem("");
         let main = primary("Create key", self.act(App::create_key));
         let content = column(
             8.0,
@@ -304,7 +304,7 @@ impl App {
                 &field("Website address, if it runs in a browser", &site),
                 &bad_site,
                 &taken,
-                &error.0,
+                &error,
                 &gap(4.0),
                 &line(&[&main, &button("Cancel", self.act(App::close_dialog))], None),
             ],
@@ -337,8 +337,8 @@ impl App {
             }
             Err(e) => {
                 if let Some(Dialog::NewApp(n)) = &*self.0.dialog.borrow() {
-                    n.error.1.set_text(e.to_string());
-                    n.error.0.set_visible(true);
+                    n.error.set_message(e.to_string());
+                    n.error.set_visible(true);
                 }
             }
         }
@@ -397,7 +397,7 @@ impl App {
             ("Fingerprint", c.fingerprint.clone()),
             ("Id for apps", c.id.clone()),
         ] {
-            let name = Area::new().wide(120.0).with(&muted(k));
+            let name = wide(120.0, &muted(k));
             content.add(&line(&[&name, &label(v).selectable(true)], Some(1)).content_align(Align::Start));
         }
         content.add(&gap(4.0));
@@ -478,7 +478,7 @@ impl App {
             &[
                 &strong(format!("{} wants your signature", p.app)).size(19.0),
                 &muted("Only approve this if you asked for it just now."),
-                &Area::new().fill(PAGE).radius(8.0).padding(14.0, 14.0).wide(f32::INFINITY).with(&request),
+                &tinted(PAGE, &request),
             ],
         );
         let id = p.id;

@@ -11,7 +11,7 @@ use bridge_core::cert::Validity;
 use bridge_core::readers::{CardState, CardView, Reader};
 use bridge_core::store::{Activity, AppKey};
 use bridge_core::{store, CertInfo, Error};
-use limitless_ui::prelude::{Align, Container, Loader, Stack, Widget};
+use limitless_ui::prelude::{Align, Card, Container, Loader, Stack, Widget};
 use std::path::{Path, PathBuf};
 
 /// Everything a page shows. The page is made again when this changes.
@@ -86,7 +86,7 @@ impl App {
                     "Let programs delete from cards",
                     "Off keeps keys and certificates safe. A deleted key can't be brought back.",
                     toggle,
-                )]).0);
+                )]));
                 page
             }
             View::Apps { apps, enabled, port, failed } => self.apps(apps, *enabled, *port, failed.as_deref()),
@@ -114,9 +114,9 @@ impl App {
         page
     }
 
-    fn no_reader(&self, problem: Option<Error>, computer: Computer, fixing: bool) -> Area {
+    fn no_reader(&self, problem: Option<Error>, computer: Computer, fixing: bool) -> Card {
         let (head, text, fix) = no_reader_text(problem, computer);
-        let (area, inside) = paper(&[&subtitle(head), &muted(text)]);
+        let area = paper(&[&subtitle(head), &muted(text)]);
         if let Some(fix) = fix {
             let go = primary(fix.button(), self.act(move |me| {
                 fix.start(&me.0.shared);
@@ -129,23 +129,23 @@ impl App {
                 row.add(&wait);
                 row.set_grow(&wait, 1.0);
             }
-            inside.add(&gap(4.0));
-            inside.add(&row);
+            area.add(&gap(4.0));
+            area.add(&row);
         }
         area
     }
 
-    fn reader(&self, r: &Reader) -> Area {
+    fn reader(&self, r: &Reader) -> Card {
         match &r.card {
             CardState::Empty => {
-                paper(&[&subtitle(&r.name), &muted("No card inside. Put your ID card in the reader, chip first.")]).0
+                paper(&[&subtitle(&r.name), &muted("No card inside. Put your ID card in the reader, chip first.")])
             }
-            CardState::Problem(e) => paper(&[&subtitle(&r.name), &note(WARN, WARN_SOFT, &e.to_string()).0]).0,
+            CardState::Problem(e) => paper(&[&subtitle(&r.name), &warning(&e.to_string())]),
             CardState::Ready(v) => self.card(r, v),
         }
     }
 
-    fn card(&self, r: &Reader, v: &CardView) -> Area {
+    fn card(&self, r: &Reader, v: &CardView) -> Card {
         let locked = v.tries_left == Some(0);
         let who = v.certs.first().map_or("Card without certificates", |c| c.subject.as_str());
         let tries = match v.tries_left {
@@ -159,15 +159,15 @@ impl App {
         check.set_enabled(!locked);
         let about =
             column(8.0, &[&subtitle("ID card"), &muted(format!("In {}", r.name)), &tries, &gap(4.0), &check]);
-        let top = line(&[&CardPicture::new(who), &about], Some(1)).spacing(22.0).content_align(Align::Start);
-        let (area, inside) = paper(&[&top]);
+        let top = line(&[&card_picture(who), &about], Some(1)).spacing(22.0).content_align(Align::Start);
+        let area = paper(&[&top]);
         if locked {
             let text = "This card's PIN is locked. Ask the office that issued the card to unlock it.";
-            inside.add(&note(BAD, BAD_SOFT, text).0);
+            area.add(&problem(text));
         }
         for c in &v.certs {
-            inside.add(&rule().margin(4.0));
-            inside.add(&self.cert_row(r, c, locked));
+            area.add(&rule().margin(4.0));
+            area.add(&self.cert_row(r, c, locked));
         }
         area
     }
@@ -209,21 +209,21 @@ impl App {
         });
 
         let connect = primary("Connect an app", self.act(App::new_app));
-        let (with_key, inside) = paper(&[&line(&[&subtitle("Apps with a key"), &connect], Some(0))]);
+        let with_key = paper(&[&line(&[&subtitle("Apps with a key"), &connect], Some(0))]);
         if apps.is_empty() {
             let text = "None yet. Each app gets its own key, so you can cut one off without touching the others.";
-            inside.add(&muted(text));
+            with_key.add(&muted(text));
         }
         for a in apps {
             let (name, hash) = (a.name.clone(), a.key_hash.clone());
             let remove = button("Remove", self.act(move |me| me.remove_app(&name, &hash)));
             let used = a.last_used.map_or("never used".into(), |t| format!("last used {}", moment(t)));
             let place = a.origin.as_deref().unwrap_or("Program on this computer");
-            inside.add(&rule().margin(4.0));
-            inside.add(&line(&[&two_lines(&a.name, &format!("{place}, {used}")), &remove], Some(0)));
+            with_key.add(&rule().margin(4.0));
+            with_key.add(&line(&[&two_lines(&a.name, &format!("{place}, {used}")), &remove], Some(0)));
         }
 
-        let (writers, inside) = paper(&[
+        let writers = paper(&[
             &subtitle("For whoever writes the app"),
             &muted("Send the key as \"Authorization: Bearer …\". Everything goes in and out as JSON."),
         ]);
@@ -234,18 +234,18 @@ impl App {
             ("POST /v1/sign", "certificate_id, data or digest, algorithm, reason."),
             ("POST /v1/verify", "Checks a signature against a certificate."),
         ] {
-            let call = Area::new().wide(170.0).with(&label(call).size(14.0));
-            inside.add(&line(&[&call, &muted(what)], Some(1)));
+            let call = wide(170.0, &label(call).size(14.0));
+            writers.add(&line(&[&call, &muted(what)], Some(1)));
         }
         let example = format!(
             "curl http://127.0.0.1:{}/v1/sign -H \"Authorization: Bearer YOUR_KEY\" \\\n  -d '{{\"certificate_id\":\"ID\",\"algorithm\":\"RS256\",\"data\":\"aGVsbG8=\",\"reason\":\"Test\"}}'",
             port.unwrap_or(8732)
         );
-        inside.add(&code(&example));
-        inside.add(&button("Copy example", self.act(move |me| me.copy(&example, "Copied"))));
+        writers.add(&code(&example));
+        writers.add(&button("Copy example", self.act(move |me| me.copy(&example, "Copied"))));
 
         let under = "Let your own programs and websites use the card. You approve every signature with your PIN.";
-        let connection = paper(&[&switch(enabled, "App connection", &state, toggle)]).0;
+        let connection = paper(&[&switch(enabled, "App connection", &state, toggle)]);
         column(14.0, &[&title("Connected apps", under), &connection, &with_key, &writers])
     }
 
@@ -262,7 +262,7 @@ impl App {
         let page = column(14.0, &[&title("Browsers", "Sign in to websites with your card.")]);
         if !can_prepare && !ready {
             let text = "The module file is missing. It normally sits next to the Lična program.";
-            page.add(&note(WARN, WARN_SOFT, text).0);
+            page.add(&warning(text));
             return page;
         }
         for (b, state) in found {
@@ -273,25 +273,25 @@ impl App {
             page.add(&muted("Browsers installed as a Flatpak or Snap can't use the card yet."));
         }
         let head = if by_button { "Other programs" } else { "Step 1: Prepare the security module" };
-        let (area, inside) = paper(&[&subtitle(head)]);
+        let area = paper(&[&subtitle(head)]);
         let install = |text| {
             let to = module.to_owned();
             button(text, self.act(move |me| me.install(&to)))
         };
         if ready {
             if by_button {
-                inside.add(&muted("Give a program that supports PKCS#11 modules this location:"));
+                area.add(&muted("Give a program that supports PKCS#11 modules this location:"));
             }
             let place = module.display().to_string();
-            inside.add(&code(&place));
+            area.add(&code(&place));
             let row = line(&[&button("Copy its location", self.act(move |me| me.copy(&place, "Copied")))], None);
             if can_prepare {
                 row.add(&install("Prepare again"));
             }
-            inside.add(&row);
+            area.add(&row);
         } else {
-            inside.add(&muted("This puts the small file that programs load in a place that won't move."));
-            inside.add(&install("Prepare module"));
+            area.add(&muted("This puts the small file that programs load in a place that won't move."));
+            area.add(&install("Prepare module"));
         }
         page.add(&area);
         if !by_button {
@@ -300,32 +300,32 @@ impl App {
         page
     }
 
-    fn browser(&self, b: &Browser, state: State, module: &Path, fixing: bool) -> Area {
-        let (area, inside) = paper(&[&subtitle(b.name)]);
+    fn browser(&self, b: &Browser, state: State, module: &Path, fixing: bool) -> Card {
+        let area = paper(&[&subtitle(b.name)]);
         if b.shared() {
             let text = "Chrome, Chromium, Edge, Brave and Vivaldi share this. It also covers ones you install later.";
-            inside.add(&muted(text));
+            area.add(&muted(text));
         }
         let change = |add| {
             let (b, module) = (b.clone(), module.to_owned());
             self.act(move |me| me.change_browser(&b, &module, add))
         };
         if state == State::Set {
-            inside.add(&chip("Set up", ACCENT, ACCENT_SOFT));
-            inside.add(&muted("Open a website that asks for your card. The browser asks for the PIN by itself."));
+            area.add(&chip("Set up", ACCENT, ACCENT_SOFT));
+            area.add(&muted("Open a website that asks for your card. The browser asks for the PIN by itself."));
             // The change itself is refused while the browser is open.
             let remove = button(&format!("Remove from {}", b.short()), change(false));
             remove.set_enabled(!fixing);
-            inside.add(&remove);
+            area.add(&remove);
             return area;
         }
         if state == State::Open {
             let text = format!("{} is open. Close all its windows first, then use the button.", b.short());
-            inside.add(&note(WARN, WARN_SOFT, &text).0);
+            area.add(&warning(&text));
         }
         let add = primary(&format!("Set up {}", b.short()), change(true));
         add.set_enabled(state == State::NotSet && !fixing);
-        inside.add(&add);
+        area.add(&add);
         area
     }
 
@@ -355,17 +355,17 @@ impl App {
 
     fn activity(&self, list: &[Activity]) -> Stack {
         let under = "What the card was used for here and by connected apps. Browsers aren't listed.";
-        let (area, inside) = paper(&[]);
+        let area = paper(&[]);
         if list.is_empty() {
-            inside.add(&muted("Nothing yet. Signatures, PIN checks and declined requests show up here."));
+            area.add(&muted("Nothing yet. Signatures, PIN checks and declined requests show up here."));
         }
         for (i, a) in list.iter().enumerate() {
             if i > 0 {
-                inside.add(&rule().margin(4.0));
+                area.add(&rule().margin(4.0));
             }
             let done =
                 if a.ok { chip("Done", ACCENT, ACCENT_SOFT) } else { chip("Not done", BAD, BAD_SOFT) };
-            inside.add(&line(&[&two_lines(&a.what, &a.who), &muted(moment(a.time)).wrap(false), &done], Some(0)));
+            area.add(&line(&[&two_lines(&a.what, &a.who), &muted(moment(a.time)).wrap(false), &done], Some(0)));
         }
         let page = column(14.0, &[&title("Activity", under), &area]);
         if !list.is_empty() {
@@ -422,8 +422,8 @@ fn moment(t: i64) -> String {
     stamp(t, "%-d %b, %H:%M")
 }
 
-fn by_hand() -> Area {
-    let (area, inside) = paper(&[&subtitle("Step 2: Tell Firefox about it")]);
+fn by_hand() -> Card {
+    let area = paper(&[&subtitle("Step 2: Tell Firefox about it")]);
     for (n, step) in [
         "Open Settings, then Privacy & Security.",
         "Near the bottom, under Certificates, choose Security Devices.",
@@ -434,7 +434,7 @@ fn by_hand() -> Area {
     .enumerate()
     {
         let number = strong(format!("{}.", n + 1)).color(ACCENT);
-        inside.add(&line(&[&number, &label(*step)], Some(1)).content_align(Align::Start));
+        area.add(&line(&[&number, &label(*step)], Some(1)).content_align(Align::Start));
     }
     area
 }
