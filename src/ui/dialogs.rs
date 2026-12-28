@@ -4,6 +4,7 @@ use super::pages::day;
 use super::App;
 use crate::state::{Pending, APPROVAL_TIME};
 use crate::theme::*;
+use crate::words;
 use bridge_core::card::pin_is_valid;
 use bridge_core::crypto::{Algorithm, Hash};
 use bridge_core::readers::{self, CardState};
@@ -11,6 +12,7 @@ use bridge_core::{practice, CertInfo};
 use limitless_ui::prelude::{
     self as ui, every, Alert, Align, Button, Container, DialogSize, Loader, Sizing, Stack, TextBox, Timer, Widget,
 };
+use std::path::PathBuf;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
@@ -27,6 +29,8 @@ pub(super) enum Dialog {
 pub(super) enum Work {
     Check,
     TrySign(Box<CertInfo>),
+    /// Signs the document on the desk and saves it here.
+    SignDocument { cert: Box<CertInfo>, to: PathBuf },
 }
 
 pub(super) struct NewApp {
@@ -94,8 +98,8 @@ fn hidden_problem(text: &str) -> Alert {
     a
 }
 
-/// A text box with its name above it.
-fn field(name: &str, b: &TextBox) -> Stack {
+/// Something to fill in with its name above it.
+pub(super) fn field(name: &str, b: &dyn Widget) -> Stack {
     #[cfg(test)]
     {
         let name = name.to_owned();
@@ -110,7 +114,7 @@ fn field(name: &str, b: &TextBox) -> Stack {
 impl PinForm {
     fn new(reader: &str, width: f32, top: &Stack, main: Button, other: Button) -> Self {
         let pin = TextBox::new().width(180.0).password(true).digits_only().max_length(8);
-        let last_try = hidden_problem("This is your last try. If this PIN is wrong, the card locks.");
+        let last_try = hidden_problem("Ovo je poslednji pokušaj. Ako je PIN pogrešan, kartica se zaključava.");
         let error = hidden_problem("");
         let spinner = Loader::new().size(18.0);
         spinner.set_visible(false);
@@ -231,7 +235,7 @@ impl App {
             ("details", Some(c)) => self.details(&c),
             ("new-app", _) => self.new_app(),
             ("key", _) => self.show_key(
-                "Invoice desk",
+                "Fakture",
                 Zeroizing::new("cb_0123456789abcdef0123456789abcdef0123456789abcdef".into()),
             ),
             _ => {}
@@ -242,14 +246,23 @@ impl App {
 
     pub(super) fn ask_pin(&self, reader: &str, work: Work) {
         let (head, text, go) = match &work {
-            Work::Check => ("Check your PIN", "A right PIN also gives you back all your tries.".into(), "Check"),
+            Work::Check => ("Provera PIN-a", "Ispravan PIN vam vraća i sve pokušaje.".into(), "Proveri"),
             Work::TrySign(c) => (
-                "Try signing",
+                "Probni potpis",
                 format!(
-                    "Signs a short test text with your \"{}\" certificate and checks the result. Nothing is sent anywhere.",
-                    c.purpose()
+                    "Potpisuje kratak probni tekst sertifikatom „{}“ i proverava rezultat. Ništa se nigde ne šalje.",
+                    words::purpose(c)
                 ),
-                "Sign test text",
+                "Potpiši probni tekst",
+            ),
+            Work::SignDocument { cert, to } => (
+                "Potpisivanje dokumenta",
+                format!(
+                    "Potpisuje {}. Potpisan dokument se čuva kao „{}“.",
+                    words::person(cert),
+                    to.file_name().unwrap_or_default().to_string_lossy()
+                ),
+                "Potpiši",
             ),
         };
         let top = column(8.0, &[&subtitle(head), &muted(text)]);
@@ -258,7 +271,7 @@ impl App {
             420.0,
             &top,
             primary(go, self.act(App::submit)),
-            button("Cancel", self.act(App::close_dialog)),
+            button("Otkaži", self.act(App::close_dialog)),
         );
         let (typed, enter) = (self.act(App::update_dialog), self.act(App::submit));
         form.pin.on_change(move |_| typed());
@@ -277,36 +290,39 @@ impl App {
         };
         match work {
             Work::Check => {
-                self.run("PIN is right", move || readers::with_card(&reader, |c| c.verify_pin(&pin)));
+                self.run("PIN je ispravan", |_| {}, move || {
+                    readers::with_card(&reader, |c| c.verify_pin(&pin)).map_err(|e| words::error(&e))
+                });
             }
-            Work::TrySign(cert) => self.run("Test signature worked", move || {
+            Work::TrySign(cert) => self.run("Probni potpis je uspeo", |_| {}, move || {
                 let digest = Hash::Sha256.digest(b"Licna test");
                 let alg = Algorithm::Pkcs1(Hash::Sha256);
-                readers::sign_digest(&reader, &cert.der, &pin, alg, &digest).map(|_| ())
+                readers::sign_digest(&reader, &cert.der, &pin, alg, &digest).map(|_| ()).map_err(|e| words::error(&e))
             }),
+            Work::SignDocument { cert, to } => self.sign_document(reader, *cert, to, pin),
         }
         self.update_dialog();
     }
 
     pub(super) fn new_app(&self) {
-        let name = TextBox::new().width(420.0).placeholder("Invoice desk").max_length(40);
+        let name = TextBox::new().width(420.0).placeholder("Fakture").max_length(40);
         let site = TextBox::new().width(420.0).placeholder("https://portal.example").max_length(200);
-        let bad_site = hidden_problem("Use only the start of the address, like https://portal.example");
-        let taken = hidden_problem("There is already an app with this name.");
+        let bad_site = hidden_problem("Unesite samo početak adrese, na primer https://portal.example");
+        let taken = hidden_problem("Već postoji aplikacija sa ovim imenom.");
         let error = hidden_problem("");
-        let main = primary("Create key", self.act(App::create_key));
+        let main = primary("Napravi ključ", self.act(App::create_key));
         let content = column(
             8.0,
             &[
-                &subtitle("Connect an app"),
-                &muted("You get a key to paste into the app."),
-                &field("Name", &name),
-                &field("Website address, if it runs in a browser", &site),
+                &subtitle("Povezivanje aplikacije"),
+                &muted("Dobićete ključ koji treba da nalepite u aplikaciju."),
+                &field("Ime", &name),
+                &field("Adresa sajta, ako radi u pregledaču", &site),
                 &bad_site,
                 &taken,
                 &error,
                 &gap(4.0),
-                &line(&[&main, &button("Cancel", self.act(App::close_dialog))], None),
+                &line(&[&main, &button("Otkaži", self.act(App::close_dialog))], None),
             ],
         );
         for b in [&name, &site] {
@@ -332,12 +348,12 @@ impl App {
         let Ok(origin) = tidy_origin(&site) else { return };
         match self.0.shared.change(|s| s.add_app(&name, origin)) {
             Ok(key) => {
-                self.0.shared.log("Lična", format!("Connected {name}"), true);
+                self.0.shared.log("Lična", format!("Povezana aplikacija {name}"), true);
                 self.show_key(&name, Zeroizing::new(key));
             }
             Err(e) => {
                 if let Some(Dialog::NewApp(n)) = &*self.0.dialog.borrow() {
-                    n.error.set_message(e.to_string());
+                    n.error.set_message(words::error(&e));
                     n.error.set_visible(true);
                 }
             }
@@ -346,15 +362,15 @@ impl App {
 
     fn show_key(&self, name: &str, key: Zeroizing<String>) {
         let shown = code(&key);
-        let copy = primary("Copy key", self.act(move |me| me.copy(&key, "Key copied")));
+        let copy = primary("Kopiraj ključ", self.act(move |me| me.copy(&key, "Ključ je kopiran")));
         let content = column(
             8.0,
             &[
-                &subtitle(&format!("Key for {name}")),
-                &muted("Copy it now. It's shown only once. If you lose it, remove the app and connect it again."),
+                &subtitle(&format!("Ključ za aplikaciju {name}")),
+                &muted("Kopirajte ga sada, jer se prikazuje samo jednom. Ako ga izgubite, uklonite aplikaciju i povežite je ponovo."),
                 &shown,
                 &gap(4.0),
-                &line(&[&copy, &button("Done", self.act(App::close_dialog))], None),
+                &line(&[&copy, &button("Gotovo", self.act(App::close_dialog))], None),
             ],
         );
         self.open(Dialog::Still { window: window(560.0, &content), sticky: true });
@@ -362,40 +378,46 @@ impl App {
 
     pub(super) fn remove_app(&self, name: &str, key_hash: &str) {
         let (app, hash) = (name.to_owned(), key_hash.to_owned());
-        let remove = danger(
-            "Remove app",
-            self.act(move |me| {
-                me.0.shared.change(|s| {
-                    s.apps.retain(|a| a.key_hash != hash);
-                    s.log("Lična", format!("Removed {app}"), true);
-                });
-                me.close_dialog();
-            }),
-        );
+        let text = "Njen ključ odmah prestaje da radi.";
+        self.ask_first(&format!("Ukloniti aplikaciju {name}?"), text, "Ukloni aplikaciju", move |me| {
+            me.0.shared.change(|s| {
+                s.apps.retain(|a| a.key_hash != hash);
+                s.log("Lična", format!("Uklonjena aplikacija {app}"), true);
+            });
+        });
+    }
+
+    /// Asks before something that can't be undone.
+    pub(super) fn ask_first(&self, head: &str, text: &str, yes: &str, f: impl Fn(&App) + 'static) {
+        let go = danger(yes, self.act(move |me| {
+            f(me);
+            me.close_dialog();
+            me.refresh();
+        }));
         let content = column(
             8.0,
             &[
-                &subtitle(&format!("Remove {name}?")),
-                &muted("Its key stops working right away."),
+                &subtitle(head),
+                &muted(text),
                 &gap(4.0),
-                &line(&[&remove, &button("Keep it", self.act(App::close_dialog))], None),
+                &line(&[&go, &button("Zadrži", self.act(App::close_dialog))], None),
             ],
         );
         self.open(Dialog::Still { window: window(420.0, &content), sticky: false });
     }
 
     pub(super) fn details(&self, c: &CertInfo) {
-        let content = column(8.0, &[&subtitle(c.purpose()), &gap(0.0)]);
+        let content = column(8.0, &[&subtitle(words::purpose(c)), &gap(0.0)]);
         let key =
-            if c.key_fid.is_some() { format!("RSA, {} bits", c.key_bits) } else { "None on this card".to_string() };
+            if c.key_fid.is_some() { format!("RSA, {} bita", c.key_bits) } else { "Nema ga na ovoj kartici".to_string() };
         for (k, v) in [
-            ("Name", c.subject_full.clone()),
-            ("Issued by", c.issuer.clone()),
-            ("Valid", format!("{} to {}", day(c.not_before), day(c.not_after))),
-            ("Private key", key),
-            ("Serial number", c.serial.clone()),
-            ("Fingerprint", c.fingerprint.clone()),
-            ("Id for apps", c.id.clone()),
+            ("Ime", c.subject_full.clone()),
+            ("Izdavač", c.issuer.clone()),
+            ("Važi", format!("od {} do {}", day(c.not_before), day(c.not_after))),
+            ("Privatni ključ", key),
+            ("Serijski broj", c.serial.clone()),
+            ("Otisak", c.fingerprint.clone()),
+            ("ID za aplikacije", c.id.clone()),
         ] {
             let name = wide(120.0, &muted(k));
             content.add(&line(&[&name, &label(v).selectable(true)], Some(1)).content_align(Align::Start));
@@ -404,9 +426,9 @@ impl App {
         let (cert, id) = (c.clone(), c.id.clone());
         content.add(&line(
             &[
-                &primary("Save certificate…", self.act(move |me| me.save(&cert))),
-                &button("Copy id", self.act(move |me| me.copy(&id, "Copied"))),
-                &button("Close", self.act(App::close_dialog)),
+                &primary("Sačuvaj sertifikat…", self.act(move |me| me.save(&cert))),
+                &button("Kopiraj ID", self.act(move |me| me.copy(&id, "Kopirano"))),
+                &button("Zatvori", self.act(App::close_dialog)),
             ],
             None,
         ));
@@ -417,8 +439,8 @@ impl App {
         let pick = rfd::FileDialog::new().set_file_name(format!("{}.pem", c.subject)).save_file();
         if let Some(path) = pick {
             match std::fs::write(&path, c.pem()) {
-                Ok(()) => self.0.shared.toast("Certificate saved", true),
-                Err(e) => self.0.shared.toast(format!("Couldn't save: {e}"), false),
+                Ok(()) => self.0.shared.toast("Sertifikat je sačuvan", true),
+                Err(e) => self.0.shared.toast(format!("Čuvanje nije uspelo: {e}"), false),
             }
         }
     }
@@ -466,18 +488,18 @@ impl App {
         let request = column(
             4.0,
             &[
-                &muted("What the app says it's for"),
+                &muted("Aplikacija navodi razlog"),
                 &strong(&p.reason),
                 &gap(4.0),
-                &muted("Signed as"),
+                &muted("Potpisuje"),
                 &strong(&p.cert.subject),
             ],
         );
         let top = column(
             8.0,
             &[
-                &strong(format!("{} wants your signature", p.app)).size(19.0),
-                &muted("Only approve this if you asked for it just now."),
+                &strong(format!("{} traži vaš potpis", p.app)).size(19.0),
+                &muted("Odobrite samo ako ste ovo upravo sami zatražili."),
                 &tinted(PAGE, &request),
             ],
         );
@@ -486,8 +508,8 @@ impl App {
             &p.reader,
             460.0,
             &top,
-            primary("Approve and sign", self.act(App::approve)),
-            button("Decline", self.act(move |me| {
+            primary("Odobri i potpiši", self.act(App::approve)),
+            button("Odbij", self.act(move |me| {
                 me.0.shared.decline(id);
                 me.refresh();
             })),
@@ -498,7 +520,7 @@ impl App {
         form.pin.on_submit(move |_| enter());
 
         let asked = p.asked;
-        let left = move || format!("{} s left", APPROVAL_TIME.saturating_sub(asked.elapsed()).as_secs());
+        let left = move || format!("Još {} s", APPROVAL_TIME.saturating_sub(asked.elapsed()).as_secs());
         let clock = muted(left()).wrap(false);
         form.row.add(&clock);
         let clock = every(Duration::from_millis(500), move || clock.set_text(left()));

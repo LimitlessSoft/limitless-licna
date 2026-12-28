@@ -11,7 +11,7 @@ pub const NAME: &str = "Licna";
 /// The program's first name; browsers may still list the module under it.
 const OLD_NAME: &str = "Card Bridge";
 const TOOL: &str = "/usr/bin/modutil";
-const CHROME: &str = "Chrome and similar browsers";
+const CHROME: &str = "Chrome i slični pregledači";
 
 /// Firefox and browsers made from it, with their folders under the settings
 /// folder and, for older versions, under the home folder.
@@ -137,7 +137,7 @@ impl Browser {
     }
 
     fn closed(&self) -> Result<(), String> {
-        if self.is_open() { Err(format!("Close {} first, then try again", if self.shared() { "Chrome, Edge, Brave and the like" } else { self.name })) } else { Ok(()) }
+        if self.is_open() { Err(format!("Prvo zatvorite {}, pa pokušajte ponovo", if self.shared() { "Chrome, Edge, Brave i slične pregledače" } else { self.name })) } else { Ok(()) }
     }
 
     pub fn set_up(&self, module: &Path) -> Result<(), String> {
@@ -145,14 +145,14 @@ impl Browser {
         for p in self.lists.iter().filter(|p| !has(p, module)) {
             if !p.join("cert9.db").exists() {
                 // No browser that shares this list has run yet.
-                make_private(p).map_err(|e| format!("Couldn't make the browser's folder: {e}"))?;
+                make_private(p).map_err(|e| format!("Folder pregledača nije napravljen: {e}"))?;
                 tool(p, &["-create".as_ref()])?;
             }
             // An entry of ours that points to an old place.
             drop_entries(p)?;
             tool(p, &["-add".as_ref(), NAME.as_ref(), "-libfile".as_ref(), module.as_os_str()])?;
             if !has(p, module) {
-                return Err(format!("{} didn't keep the change", self.short()));
+                return Err(format!("{} nije sačuvao promenu", self.short()));
             }
         }
         Ok(())
@@ -163,7 +163,7 @@ impl Browser {
         for p in self.lists.iter().filter(|p| has(p, module)) {
             drop_entries(p)?;
             if has(p, module) {
-                return Err(format!("{} lists the module under another name. Remove it there", self.short()));
+                return Err(format!("{} vodi modul pod drugim imenom. Uklonite ga tamo", self.short()));
             }
         }
         Ok(())
@@ -198,13 +198,13 @@ fn tool(list: &Path, args: &[&std::ffi::OsStr]) -> Result<(), String> {
         .args(args)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("Couldn't change the browser: {e}"))?;
+        .map_err(|e| format!("Pregledač nije podešen: {e}"))?;
     if out.status.success() {
         return Ok(());
     }
     let said = String::from_utf8_lossy(&out.stderr);
-    let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no reason given");
-    Err(format!("Couldn't change the browser: {}", last.trim()))
+    let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("razlog nije naveden");
+    Err(format!("Pregledač nije podešen: {}", last.trim()))
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -237,7 +237,7 @@ mod tests {
             tool(&used, &["-create".as_ref()]).unwrap();
         }
         let list = found(&root);
-        assert_eq!(list.iter().map(|b| b.name).collect::<Vec<_>>(), ["Firefox", "LibreWolf", "Chrome and similar browsers"]);
+        assert_eq!(list.iter().map(|b| b.name).collect::<Vec<_>>(), ["Firefox", "LibreWolf", "Chrome i slični pregledači"]);
         let (firefox, module) = (&list[0], root.join("module.so"));
         let used = firefox.lists[0].clone();
         assert_eq!(firefox.lists.len(), 1);
@@ -246,7 +246,7 @@ mod tests {
         let lock = used.join("lock");
         symlink(format!("127.0.1.1:+{}", std::process::id()), &lock).unwrap();
         assert_eq!(firefox.look(&module), State::Open);
-        assert!(firefox.set_up(&module).unwrap_err().contains("Close Firefox"));
+        assert!(firefox.set_up(&module).unwrap_err().contains("zatvorite Firefox"));
         std::fs::remove_file(&lock).unwrap();
         symlink("127.0.1.1:+4294967295", &lock).unwrap();
         assert_eq!(firefox.look(&module), State::NotSet);
@@ -281,7 +281,7 @@ mod tests {
         let lock = settings.join("SingletonLock");
         symlink(format!("my-computer-{}", std::process::id()), &lock).unwrap();
         assert_eq!(chrome.look(&module), State::Open);
-        assert!(chrome.set_up(&module).unwrap_err().contains("Close Chrome"));
+        assert!(chrome.set_up(&module).unwrap_err().contains("zatvorite Chrome"));
         std::fs::remove_file(&lock).unwrap();
         chrome.set_up(&module).unwrap();
         assert_eq!(chrome.look(&module), State::Set);

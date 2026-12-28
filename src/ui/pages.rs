@@ -1,12 +1,14 @@
-//! The four pages: My card, Connected apps, Browsers and Activity.
+//! The pages about the card, connected apps, browsers and activity.
 
 use super::dialogs::Work;
+use super::sign::Signer;
 use super::{App, Page};
 use crate::api;
 use crate::browsers::{self, Browser, State};
 use crate::service::{Computer, Fix};
 use crate::state::Server;
 use crate::theme::*;
+use crate::words;
 use bridge_core::cert::Validity;
 use bridge_core::readers::{CardState, CardView, Reader};
 use bridge_core::store::{Activity, AppKey};
@@ -29,10 +31,14 @@ pub(super) enum View {
     },
     Apps { apps: Vec<AppKey>, enabled: bool, port: Option<u16>, failed: Option<String> },
     Browsers { module: PathBuf, ready: bool, can_prepare: bool, found: Vec<(Browser, State)>, fixing: bool },
+    /// `change` counts what was done to the document and what is on it.
+    Sign { change: u64, signers: Vec<Signer>, busy: bool },
+    /// Counts like the one above.
+    Check(u64),
     Activity(Vec<Activity>),
 }
 
-fn spinner(text: &str) -> Stack {
+pub(super) fn spinner(text: &str) -> Stack {
     line(&[&Loader::new().size(18.0), &muted(text)], Some(1))
 }
 
@@ -65,13 +71,19 @@ impl App {
                 let found = browsers::all().into_iter().map(|b| (b.look(&module), b)).map(|(s, b)| (b, s)).collect();
                 View::Browsers { ready: module.exists(), can_prepare: module_source().is_some(), module, found, fixing }
             }
+            Page::Sign => {
+                let signers = Signer::all(&g);
+                drop(g);
+                View::Sign { change: self.0.desk.borrow().change + self.0.bench.borrow().change, signers, busy: self.0.job.borrow().is_some() }
+            }
+            Page::Check => View::Check(self.0.checked.borrow().change),
             Page::Activity => View::Activity(g.settings.activity.clone()),
         }
     }
 
     pub(super) fn page(&self, view: &View) -> Stack {
         match view {
-            View::Looking => self.cards(&[&spinner("Looking for card readers…")]),
+            View::Looking => self.cards(&[&spinner("Tražim čitače kartica…")]),
             View::Cards { readers, problem, deleting, computer, fixing, .. } => {
                 let page = self.cards(&[]);
                 if readers.is_empty() {
@@ -83,8 +95,8 @@ impl App {
                 let toggle = self.on_switch(|me, on| me.0.shared.change(|s| s.allow_deleting = on));
                 page.add(&paper(&[&switch(
                     *deleting,
-                    "Let programs delete from cards",
-                    "Off keeps keys and certificates safe. A deleted key can't be brought back.",
+                    "Dozvoli programima da brišu sa kartica",
+                    "Dok je isključeno, ključevi i sertifikati su bezbedni. Obrisan ključ ne može da se vrati.",
                     toggle,
                 )]));
                 page
@@ -93,11 +105,13 @@ impl App {
             View::Browsers { module, ready, can_prepare, found, fixing } => {
                 self.browsers(module, *ready, *can_prepare, found, *fixing)
             }
+            View::Sign { signers, busy, .. } => self.sign_page(signers, *busy),
+            View::Check(_) => self.check_page(),
             View::Activity(list) => self.activity(list),
         }
     }
 
-    fn on_switch(&self, f: impl Fn(&App, bool) + 'static) -> impl Fn(bool) + 'static {
+    pub(super) fn on_switch(&self, f: impl Fn(&App, bool) + 'static) -> impl Fn(bool) + 'static {
         let me = std::rc::Rc::downgrade(&self.0);
         move |on| {
             if let Some(me) = me.upgrade() {
@@ -109,7 +123,7 @@ impl App {
     // ---- My card ----
 
     fn cards(&self, first: &[&dyn Widget]) -> Stack {
-        let page = column(14.0, &[&title("My card", "See what's on your ID card and check its PIN.")]);
+        let page = column(14.0, &[&title("Moja kartica", "Pogledajte šta je na ličnoj karti i proverite PIN.")]);
         first.iter().for_each(|w| page.add(*w));
         page
     }
@@ -125,7 +139,7 @@ impl App {
             go.set_enabled(!fixing);
             let row = line(&[&go], None);
             if fixing {
-                let wait = spinner("Working on it. Look for the password window.");
+                let wait = spinner("Radim na tome. Potražite prozor za lozinku.");
                 row.add(&wait);
                 row.set_grow(&wait, 1.0);
             }
@@ -138,31 +152,31 @@ impl App {
     fn reader(&self, r: &Reader) -> Card {
         match &r.card {
             CardState::Empty => {
-                paper(&[&subtitle(&r.name), &muted("No card inside. Put your ID card in the reader, chip first.")])
+                paper(&[&subtitle(&r.name), &muted("Nema kartice. Stavite ličnu kartu u čitač, sa čipom napred.")])
             }
-            CardState::Problem(e) => paper(&[&subtitle(&r.name), &warning(&e.to_string())]),
+            CardState::Problem(e) => paper(&[&subtitle(&r.name), &warning(&words::error(e))]),
             CardState::Ready(v) => self.card(r, v),
         }
     }
 
     fn card(&self, r: &Reader, v: &CardView) -> Card {
         let locked = v.tries_left == Some(0);
-        let who = v.certs.first().map_or("Card without certificates", |c| c.subject.as_str());
+        let who = v.certs.first().map_or("Kartica bez sertifikata", |c| c.subject.as_str());
         let tries = match v.tries_left {
-            Some(0) => chip("PIN locked", BAD, BAD_SOFT),
-            Some(1) => chip("1 PIN try left", BAD, BAD_SOFT),
-            Some(n) => chip(&format!("{n} PIN tries left"), ACCENT, ACCENT_SOFT),
-            None => chip("PIN tries unknown", MUTED, QUIET),
+            Some(0) => chip("PIN je zaključan", BAD, BAD_SOFT),
+            Some(1) => chip("Još jedan pokušaj za PIN", BAD, BAD_SOFT),
+            Some(n) => chip(&format!("Preostalo pokušaja za PIN: {n}"), ACCENT, ACCENT_SOFT),
+            None => chip("Broj pokušaja za PIN nije poznat", MUTED, QUIET),
         };
         let reader = r.name.clone();
-        let check = primary("Check PIN", self.act(move |me| me.ask_pin(&reader, Work::Check)));
+        let check = primary("Proveri PIN", self.act(move |me| me.ask_pin(&reader, Work::Check)));
         check.set_enabled(!locked);
         let about =
-            column(8.0, &[&subtitle("ID card"), &muted(format!("In {}", r.name)), &tries, &gap(4.0), &check]);
+            column(8.0, &[&subtitle("Lična karta"), &muted(format!("Čitač: {}", r.name)), &tries, &gap(4.0), &check]);
         let top = line(&[&card_picture(who), &about], Some(1)).spacing(22.0).content_align(Align::Start);
         let area = paper(&[&top]);
         if locked {
-            let text = "This card's PIN is locked. Ask the office that issued the card to unlock it.";
+            let text = "PIN ove kartice je zaključan. Obratite se stanici MUP-a koja je izdala ličnu kartu da ga otključa.";
             area.add(&problem(text));
         }
         for c in &v.certs {
@@ -174,28 +188,28 @@ impl App {
 
     fn cert_row(&self, r: &Reader, c: &CertInfo, locked: bool) -> Stack {
         let valid = match c.validity() {
-            Validity::Expired => chip("Expired", BAD, BAD_SOFT),
-            Validity::NotYet => chip("Not valid yet", WARN, WARN_SOFT),
+            Validity::Expired => chip("Istekao", BAD, BAD_SOFT),
+            Validity::NotYet => chip("Još ne važi", WARN, WARN_SOFT),
             Validity::Valid { days_left } if days_left < 60 => {
-                chip(&format!("{days_left} days left"), WARN, WARN_SOFT)
+                chip(&format!("Dana do isteka: {days_left}"), WARN, WARN_SOFT)
             }
-            Validity::Valid { .. } => chip(&format!("Valid until {}", day(c.not_after)), ACCENT, ACCENT_SOFT),
+            Validity::Valid { .. } => chip(&format!("Važi do {}", day(c.not_after)), ACCENT, ACCENT_SOFT),
         };
         let (reader, cert) = (r.name.clone(), Box::new(c.clone()));
-        let sign = button("Try signing", self.act(move |me| me.ask_pin(&reader, Work::TrySign(cert.clone()))));
+        let sign = button("Probni potpis", self.act(move |me| me.ask_pin(&reader, Work::TrySign(cert.clone()))));
         sign.set_enabled(c.key_fid.is_some() && !locked);
         let cert = c.clone();
-        let details = button("Details", self.act(move |me| me.details(&cert)));
-        line(&[&two_lines(c.purpose(), &format!("Issued by {}", c.issuer)), &valid, &sign, &details], Some(0))
+        let details = button("Detalji", self.act(move |me| me.details(&cert)));
+        line(&[&two_lines(words::purpose(c), &format!("Izdavalac: {}", c.issuer)), &valid, &sign, &details], Some(0))
     }
 
     // ---- Connected apps ----
 
     fn apps(&self, apps: &[AppKey], enabled: bool, port: Option<u16>, failed: Option<&str>) -> Stack {
         let state = match (port, failed) {
-            (Some(p), _) => format!("On at http://127.0.0.1:{p}. Only this computer can reach it."),
-            (_, Some(e)) => format!("Couldn't start: {e}"),
-            _ => "Off. No app can reach the card through this connection.".into(),
+            (Some(p), _) => format!("Uključena na http://127.0.0.1:{p}. Dostupna je samo sa ovog računara."),
+            (_, Some(e)) => format!("Pokretanje nije uspelo: {e}"),
+            _ => "Isključena. Nijedna aplikacija ne može do kartice preko ove veze.".into(),
         };
         let toggle = self.on_switch(|me, on| {
             let shared = &me.0.shared;
@@ -208,45 +222,45 @@ impl App {
             me.refresh();
         });
 
-        let connect = primary("Connect an app", self.act(App::new_app));
-        let with_key = paper(&[&line(&[&subtitle("Apps with a key"), &connect], Some(0))]);
+        let connect = primary("Poveži aplikaciju", self.act(App::new_app));
+        let with_key = paper(&[&line(&[&subtitle("Aplikacije sa ključem"), &connect], Some(0))]);
         if apps.is_empty() {
-            let text = "None yet. Each app gets its own key, so you can cut one off without touching the others.";
+            let text = "Još nema nijedne. Svaka dobija svoj ključ, pa jednu možete da uklonite bez uticaja na ostale.";
             with_key.add(&muted(text));
         }
         for a in apps {
             let (name, hash) = (a.name.clone(), a.key_hash.clone());
-            let remove = button("Remove", self.act(move |me| me.remove_app(&name, &hash)));
-            let used = a.last_used.map_or("never used".into(), |t| format!("last used {}", moment(t)));
-            let place = a.origin.as_deref().unwrap_or("Program on this computer");
+            let remove = button("Ukloni", self.act(move |me| me.remove_app(&name, &hash)));
+            let used = a.last_used.map_or("nije korišćena".into(), |t| format!("poslednji put {}", moment(t)));
+            let place = a.origin.as_deref().unwrap_or("Program na ovom računaru");
             with_key.add(&rule().margin(4.0));
             with_key.add(&line(&[&two_lines(&a.name, &format!("{place}, {used}")), &remove], Some(0)));
         }
 
         let writers = paper(&[
-            &subtitle("For whoever writes the app"),
-            &muted("Send the key as \"Authorization: Bearer …\". Everything goes in and out as JSON."),
+            &subtitle("Za programere"),
+            &muted("Ključ se šalje kao „Authorization: Bearer …“. Sve se razmenjuje kao JSON, na engleskom."),
         ]);
         for (call, what) in [
-            ("GET /v1/status", "Is Lična running? Needs no key."),
-            ("GET /v1/readers", "Readers, and whether a card is inside."),
-            ("GET /v1/certificates", "Certificates on the card, each with an id."),
-            ("POST /v1/sign", "certificate_id, data or digest, algorithm, reason."),
-            ("POST /v1/verify", "Checks a signature against a certificate."),
+            ("GET /v1/status", "Da li Lična radi? Ne traži ključ."),
+            ("GET /v1/readers", "Čitači i da li je kartica u njima."),
+            ("GET /v1/certificates", "Sertifikati na kartici, svaki sa svojim ID-jem."),
+            ("POST /v1/sign", "certificate_id, data ili digest, algorithm, reason."),
+            ("POST /v1/verify", "Proverava potpis prema sertifikatu."),
         ] {
             let call = wide(170.0, &label(call).size(14.0));
             writers.add(&line(&[&call, &muted(what)], Some(1)));
         }
         let example = format!(
-            "curl http://127.0.0.1:{}/v1/sign -H \"Authorization: Bearer YOUR_KEY\" \\\n  -d '{{\"certificate_id\":\"ID\",\"algorithm\":\"RS256\",\"data\":\"aGVsbG8=\",\"reason\":\"Test\"}}'",
+            "curl http://127.0.0.1:{}/v1/sign -H \"Authorization: Bearer VAŠ_KLJUČ\" \\\n  -d '{{\"certificate_id\":\"ID\",\"algorithm\":\"RS256\",\"data\":\"aGVsbG8=\",\"reason\":\"Test\"}}'",
             port.unwrap_or(8732)
         );
         writers.add(&code(&example));
-        writers.add(&button("Copy example", self.act(move |me| me.copy(&example, "Copied"))));
+        writers.add(&button("Kopiraj primer", self.act(move |me| me.copy(&example, "Kopirano"))));
 
-        let under = "Let your own programs and websites use the card. You approve every signature with your PIN.";
-        let connection = paper(&[&switch(enabled, "App connection", &state, toggle)]);
-        column(14.0, &[&title("Connected apps", under), &connection, &with_key, &writers])
+        let under = "Dozvolite svojim programima i sajtovima da koriste karticu. Svaki potpis odobravate PIN-om.";
+        let connection = paper(&[&switch(enabled, "Veza sa aplikacijama", &state, toggle)]);
+        column(14.0, &[&title("Povezane aplikacije", under), &connection, &with_key, &writers])
     }
 
     // ---- Browsers ----
@@ -259,9 +273,9 @@ impl App {
         found: &[(Browser, State)],
         fixing: bool,
     ) -> Stack {
-        let page = column(14.0, &[&title("Browsers", "Sign in to websites with your card.")]);
+        let page = column(14.0, &[&title("Pregledači", "Prijavite se na sajtove svojom karticom.")]);
         if !can_prepare && !ready {
-            let text = "The module file is missing. It normally sits next to the Lična program.";
+            let text = "Nedostaje fajl modula. Trebalo bi da bude pored programa Lična.";
             page.add(&warning(text));
             return page;
         }
@@ -270,9 +284,9 @@ impl App {
         }
         let by_button = !found.is_empty();
         if by_button {
-            page.add(&muted("Browsers installed as a Flatpak or Snap can't use the card yet."));
+            page.add(&muted("Pregledači instalirani kao Flatpak ili Snap još ne mogu da koriste karticu."));
         }
-        let head = if by_button { "Other programs" } else { "Step 1: Prepare the security module" };
+        let head = if by_button { "Drugi programi" } else { "Korak 1: Pripremite bezbednosni modul" };
         let area = paper(&[&subtitle(head)]);
         let install = |text| {
             let to = module.to_owned();
@@ -280,18 +294,18 @@ impl App {
         };
         if ready {
             if by_button {
-                area.add(&muted("Give a program that supports PKCS#11 modules this location:"));
+                area.add(&muted("Programu koji podržava PKCS#11 module navedite ovu putanju:"));
             }
             let place = module.display().to_string();
             area.add(&code(&place));
-            let row = line(&[&button("Copy its location", self.act(move |me| me.copy(&place, "Copied")))], None);
+            let row = line(&[&button("Kopiraj putanju", self.act(move |me| me.copy(&place, "Kopirano")))], None);
             if can_prepare {
-                row.add(&install("Prepare again"));
+                row.add(&install("Pripremi ponovo"));
             }
             area.add(&row);
         } else {
-            area.add(&muted("This puts the small file that programs load in a place that won't move."));
-            area.add(&install("Prepare module"));
+            area.add(&muted("Mali fajl koji programi učitavaju stavlja se na mesto koje se ne menja."));
+            area.add(&install("Pripremi modul"));
         }
         page.add(&area);
         if !by_button {
@@ -303,7 +317,7 @@ impl App {
     fn browser(&self, b: &Browser, state: State, module: &Path, fixing: bool) -> Card {
         let area = paper(&[&subtitle(b.name)]);
         if b.shared() {
-            let text = "Chrome, Chromium, Edge, Brave and Vivaldi share this. It also covers ones you install later.";
+            let text = "Zajedničko za Chrome, Chromium, Edge, Brave i Vivaldi. Važi i za one koje instalirate kasnije.";
             area.add(&muted(text));
         }
         let change = |add| {
@@ -311,19 +325,19 @@ impl App {
             self.act(move |me| me.change_browser(&b, &module, add))
         };
         if state == State::Set {
-            area.add(&chip("Set up", ACCENT, ACCENT_SOFT));
-            area.add(&muted("Open a website that asks for your card. The browser asks for the PIN by itself."));
+            area.add(&chip("Podešeno", ACCENT, ACCENT_SOFT));
+            area.add(&muted("Otvorite sajt koji traži karticu. Pregledač će sam tražiti PIN."));
             // The change itself is refused while the browser is open.
-            let remove = button(&format!("Remove from {}", b.short()), change(false));
+            let remove = button(&format!("Ukloni iz pregledača {}", b.short()), change(false));
             remove.set_enabled(!fixing);
             area.add(&remove);
             return area;
         }
         if state == State::Open {
-            let text = format!("{} is open. Close all its windows first, then use the button.", b.short());
+            let text = format!("{} je otvoren. Prvo zatvorite sve njegove prozore, pa pritisnite dugme.", b.short());
             area.add(&warning(&text));
         }
-        let add = primary(&format!("Set up {}", b.short()), change(true));
+        let add = primary(&format!("Podesi {}", b.short()), change(true));
         add.set_enabled(state == State::NotSet && !fixing);
         area.add(&add);
         area
@@ -336,8 +350,8 @@ impl App {
             let r = if add { put_module(&module).and_then(|()| b.set_up(&module)) } else { b.remove(&module) };
             me.lock().fixing = false;
             match r {
-                Ok(()) if add => me.toast(format!("{} is set up. You can open it now", b.short()), true),
-                Ok(()) => me.toast(format!("Removed from {}", b.short()), true),
+                Ok(()) if add => me.toast(format!("{} je podešen. Sada možete da ga otvorite", b.short()), true),
+                Ok(()) => me.toast(format!("Uklonjeno iz pregledača {}", b.short()), true),
                 Err(e) => me.toast(e, false),
             }
         });
@@ -346,7 +360,7 @@ impl App {
 
     fn install(&self, to: &Path) {
         match put_module(to) {
-            Ok(()) => self.0.shared.toast("The module is ready", true),
+            Ok(()) => self.0.shared.toast("Modul je spreman", true),
             Err(e) => self.0.shared.toast(e, false),
         }
     }
@@ -354,23 +368,23 @@ impl App {
     // ---- Activity ----
 
     fn activity(&self, list: &[Activity]) -> Stack {
-        let under = "What the card was used for here and by connected apps. Browsers aren't listed.";
+        let under = "Za šta je kartica korišćena ovde i u povezanim aplikacijama. Pregledači nisu na spisku.";
         let area = paper(&[]);
         if list.is_empty() {
-            area.add(&muted("Nothing yet. Signatures, PIN checks and declined requests show up here."));
+            area.add(&muted("Još nema ničega. Ovde se vide potpisi, provere PIN-a i odbijeni zahtevi."));
         }
         for (i, a) in list.iter().enumerate() {
             if i > 0 {
                 area.add(&rule().margin(4.0));
             }
             let done =
-                if a.ok { chip("Done", ACCENT, ACCENT_SOFT) } else { chip("Not done", BAD, BAD_SOFT) };
+                if a.ok { chip("Uspelo", ACCENT, ACCENT_SOFT) } else { chip("Nije uspelo", BAD, BAD_SOFT) };
             area.add(&line(&[&two_lines(&a.what, &a.who), &muted(moment(a.time)).wrap(false), &done], Some(0)));
         }
-        let page = column(14.0, &[&title("Activity", under), &area]);
+        let page = column(14.0, &[&title("Aktivnost", under), &area]);
         if !list.is_empty() {
             let clear = self.act(|me| me.0.shared.change(|s| s.activity.clear()));
-            page.add(&button("Clear activity", clear));
+            page.add(&button("Obriši aktivnost", clear));
         }
         page
     }
@@ -380,55 +394,55 @@ impl App {
 fn no_reader_text(problem: Option<Error>, pc: Computer) -> (&'static str, String, Option<Fix>) {
     match problem {
         Some(Error::ServiceUnavailable) if pc.can_turn_on => (
-            "Card readers are switched off on this computer",
-            "Turn them on to use a real card. Your computer asks for your password, and they stay on after a restart.".into(),
+            "Čitači kartica su isključeni na ovom računaru",
+            "Uključite ih da biste koristili karticu. Računar će tražiti lozinku, a ostaju uključeni i posle restarta.".into(),
             Some(Fix::TurnOn),
         ),
         Some(Error::ServiceUnavailable) if cfg!(target_os = "linux") => (
-            "Card readers are switched off on this computer",
-            "To use a real card, turn on the system service called \"pcscd\". The reader then shows up here by itself.".into(),
+            "Čitači kartica su isključeni na ovom računaru",
+            "Uključite sistemski servis „pcscd“. Čitač će se zatim sam pojaviti ovde.".into(),
             None,
         ),
         None if pc.driver_missing && pc.can_add_driver => (
-            "One more step for USB card readers",
-            "This computer can't talk to USB card readers yet. The button installs the free \"ccid\" package. Your computer asks for your password.".into(),
+            "Još jedan korak za USB čitače kartica",
+            "Ovaj računar još ne podržava USB čitače kartica. Dugme instalira besplatan paket „ccid“. Računar će tražiti lozinku.".into(),
             Some(Fix::AddDriver),
         ),
         None if pc.driver_missing => (
-            "One more step for USB card readers",
-            "This computer can't talk to USB card readers yet. Install the package called \"ccid\" (\"libccid\" on some systems).".into(),
+            "Još jedan korak za USB čitače kartica",
+            "Ovaj računar još ne podržava USB čitače kartica. Instalirajte paket „ccid“ (na nekim sistemima „libccid“).".into(),
             None,
         ),
         Some(Error::ServiceUnavailable) | None => (
-            "No card reader found",
-            "Plug in a USB card reader and put your ID card in it. It shows up here by itself.".into(),
+            "Čitač kartica nije pronađen",
+            "Priključite USB čitač i stavite ličnu kartu u njega. Sam će se pojaviti ovde.".into(),
             None,
         ),
-        Some(e) => ("Card readers can't be reached", e.to_string(), None),
+        Some(e) => ("Čitači kartica nisu dostupni", words::error(&e), None),
     }
 }
 
-fn stamp(t: i64, format: &str) -> String {
+pub(super) fn stamp(t: i64, format: &str) -> String {
     chrono::DateTime::from_timestamp(t, 0)
         .map(|d| d.with_timezone(&chrono::Local).format(format).to_string())
         .unwrap_or_default()
 }
 
 pub(super) fn day(t: i64) -> String {
-    stamp(t, "%-d %b %Y")
+    stamp(t, "%-d.%-m.%Y.")
 }
 
 fn moment(t: i64) -> String {
-    stamp(t, "%-d %b, %H:%M")
+    stamp(t, "%-d.%-m. u %H:%M")
 }
 
 fn by_hand() -> Card {
-    let area = paper(&[&subtitle("Step 2: Tell Firefox about it")]);
+    let area = paper(&[&subtitle("Korak 2: Dodajte ga u Firefox")]);
     for (n, step) in [
-        "Open Settings, then Privacy & Security.",
-        "Near the bottom, under Certificates, choose Security Devices.",
-        "Choose Load. Type Licna as the name and paste the location from step 1.",
-        "Open a website that asks for your card. Firefox asks for the PIN by itself.",
+        "Otvorite Podešavanja, pa Privatnost i bezbednost.",
+        "Pri dnu, u odeljku Sertifikati, izaberite Bezbednosni uređaji.",
+        "Izaberite Učitaj. Za ime unesite Licna i nalepite putanju iz koraka 1.",
+        "Otvorite sajt koji traži karticu. Firefox će sam tražiti PIN.",
     ]
     .iter()
     .enumerate()
@@ -457,14 +471,14 @@ pub fn tidy_up() {
 /// stays when the one next to this program is missing.
 fn put_module(to: &Path) -> Result<(), String> {
     let Some(from) = module_source() else {
-        return if to.exists() { Ok(()) } else { Err("The module file is missing".into()) };
+        return if to.exists() { Ok(()) } else { Err("Nedostaje fajl modula".into()) };
     };
     // Swap the file in whole: a browser may have the old one open.
     let tmp = to.with_extension("new");
     std::fs::create_dir_all(store::folder())
         .and_then(|_| std::fs::copy(from, &tmp))
         .and_then(|_| std::fs::rename(&tmp, to))
-        .map_err(|e| format!("Couldn't prepare the module: {e}"))
+        .map_err(|e| format!("Priprema modula nije uspela: {e}"))
 }
 
 fn module_name() -> &'static str {

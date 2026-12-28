@@ -23,8 +23,10 @@ files="$work/files"
 mkdir "$files"
 install -m755 target/release/card-bridge target/release/libcard_bridge_pkcs11.so "$files/"
 install -m644 packaging/card-bridge.desktop LICENSE "$files/"
+# The fonts for handwritten names are inside the program, under their own licence.
+install -m644 documents/fonts/OFL.txt "$files/LICENSE-fonts"
 tar -C "$files" --owner=0 --group=0 -czf "$out/licna-v$version-linux-x86_64.tar.gz" \
-    card-bridge libcard_bridge_pkcs11.so card-bridge.desktop LICENSE
+    card-bridge libcard_bridge_pkcs11.so card-bridge.desktop LICENSE LICENSE-fonts
 
 # The oldest C library the files run with.
 glibc="$(objdump -T "$files/card-bridge" "$files/libcard_bridge_pkcs11.so" \
@@ -38,6 +40,7 @@ install -d "$deb/usr/bin" "$deb/DEBIAN"
 ln -s ../lib/licna/card-bridge "$deb/usr/bin/licna"
 install -Dm644 -t "$deb/usr/share/applications" "$files/card-bridge.desktop"
 install -Dm644 "$files/LICENSE" "$deb/usr/share/doc/licna/copyright"
+install -Dm644 -t "$deb/usr/share/doc/licna" "$files/LICENSE-fonts"
 
 # The window loads its input libraries and a font while running, so they are
 # listed by hand. The fonts are ones it knows where to find. libnss3-tools has modutil, which sets up browsers.

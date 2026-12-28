@@ -22,6 +22,10 @@ pub enum Error {
     /// The card refused a command (status word).
     Refused(u16),
     BadData(&'static str),
+    /// A file couldn't be written.
+    Save(String),
+    /// Something else is wrong with the reader.
+    Reader(String),
     Other(String),
 }
 
@@ -43,6 +47,8 @@ impl fmt::Display for Error {
             Error::NoKey => write!(f, "This certificate has no private key on the card."),
             Error::Refused(sw) => write!(f, "The card refused the request (code {sw:04X})."),
             Error::BadData(what) => write!(f, "The card returned unreadable data ({what})."),
+            Error::Save(s) => write!(f, "Couldn't save: {s}"),
+            Error::Reader(s) => write!(f, "Card reader problem: {s}"),
             Error::Other(s) => write!(f, "{s}"),
         }
     }
@@ -61,7 +67,7 @@ impl From<pcsc::Error> for Error {
             P::UnresponsiveCard | P::UnpoweredCard | P::UnsupportedCard | P::ProtoMismatch => {
                 Error::UnsupportedCard
             }
-            other => Error::Other(format!("Card reader problem: {other}")),
+            other => Error::Reader(other.to_string()),
         }
     }
 }

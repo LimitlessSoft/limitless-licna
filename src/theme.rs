@@ -246,7 +246,7 @@ pub fn card_picture(name: &str) -> Stack {
             }
         });
         chip_drawing(c, place(r.x + 20.0, r.y + 42.0, 38.0, 30.0));
-        c.draw_text("ID CARD", Point::new(r.x + 20.0, r.y + 16.0), 12.0, Color::rgb(0xECF2EF));
+        c.draw_text("LIČNA KARTA", Point::new(r.x + 20.0, r.y + 16.0), 12.0, Color::rgb(0xECF2EF));
     });
     // The name grows upwards from the bottom left.
     let name = Label::new(name).size(14.5).color(PAPER).wrap(true).max_lines(2);

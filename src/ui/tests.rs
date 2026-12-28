@@ -151,25 +151,25 @@ fn the_whole_program() {
     let mut h = Screen { app: App::new(shared.clone()), out };
 
     // My card: wrong PIN, right PIN.
-    h.wait("3 PIN tries left");
-    h.click("Check PIN");
+    h.wait("Preostalo pokušaja za PIN: 3");
+    h.click("Proveri PIN");
     h.type_in("PIN", "99ab99");
-    h.click("Check");
-    h.wait("Wrong PIN. 2 tries left.");
+    h.click("Proveri");
+    h.wait("Preostalo pokušaja: 2.");
     h.type_in("PIN", "1234");
-    h.click("Check");
-    h.wait("PIN is right");
-    h.wait("3 PIN tries left");
+    h.click("Proveri");
+    h.wait("PIN je ispravan");
+    h.wait("Preostalo pokušaja za PIN: 3");
 
     // Connected apps: make a key through the window.
-    h.click("Connected apps");
-    h.click("Connect an app");
-    h.type_in("Name", "Test app");
-    h.type_in("Website address, if it runs in a browser", "https://portal.example/");
-    h.click("Create key");
-    h.wait("Key for Test app");
+    h.click("Povezane aplikacije");
+    h.click("Poveži aplikaciju");
+    h.type_in("Ime", "Test app");
+    h.type_in("Adresa sajta, ako radi u pregledaču", "https://portal.example/");
+    h.click("Napravi ključ");
+    h.wait("Ključ za aplikaciju Test app");
     let key = h.texts().into_iter().find(|t| t.starts_with("cb_")).unwrap();
-    h.click("Done");
+    h.click("Gotovo");
     let saved = std::fs::read_to_string(store::folder().join("settings.json")).unwrap();
     assert!(!saved.contains(&key), "the key itself must not be stored");
 
@@ -209,11 +209,11 @@ fn the_whole_program() {
             let again = json!({ "certificate_id": id, "data": "aGk=" }).to_string();
             assert_eq!(me.call("POST", "/v1/sign", "", &again).0, 429);
             h.type_in("PIN", "1111");
-            h.click("Approve and sign");
-            h.wait("Wrong PIN. 2 tries left.");
+            h.click("Odobri i potpiši");
+            h.wait("Preostalo pokušaja: 2.");
         }
         h.type_in("PIN", "1234");
-        h.click("Approve and sign");
+        h.click("Odobri i potpiši");
         for _ in 0..400 {
             if asking.is_finished() {
                 break;
@@ -234,46 +234,244 @@ fn the_whole_program() {
     let c = me.clone();
     let asking = std::thread::spawn(move || c.call("POST", "/v1/sign", "", &ask));
     h.wait("Unwanted");
-    h.click("Decline");
+    h.click("Odbij");
     let (status, r) = asking.join().unwrap();
     assert_eq!((status, r["error"]["code"].as_str()), (403, Some("declined")));
 
     // Activity has it all; then the app is removed and its key stops working.
-    h.click("Activity");
-    h.wait("Signed: Contract 5");
-    h.wait("Signature declined by you");
-    h.click("Connected apps");
-    h.click("Remove");
-    h.click("Remove app");
+    h.click("Aktivnost");
+    h.wait("Potpisano: Contract 5");
+    h.wait("Odbili ste potpis");
+    h.click("Povezane aplikacije");
+    h.click("Ukloni");
+    h.click("Ukloni aplikaciju");
     assert_eq!(me.call("GET", "/v1/certificates", "", "").0, 401);
 
+    sign_a_document(&mut h, &home);
+
     // Signing test, then locking and resetting the practice card.
-    h.click("My card");
-    h.click("Try signing");
+    h.click("Moja kartica");
+    h.click("Probni potpis");
     h.type_in("PIN", "1234");
-    h.click("Sign test text");
-    h.wait("Test signature worked");
-    h.click("Check PIN");
-    for (pin, says) in [("0000", "2 tries left"), ("0001", "This is your last try"), ("0002", "locked after too many")] {
+    h.click("Potpiši probni tekst");
+    h.wait("Probni potpis je uspeo");
+    h.click("Proveri PIN");
+    for (pin, says) in [("0000", "Preostalo pokušaja: 2."), ("0001", "Ovo je poslednji pokušaj"), ("0002", "zaključan zbog previše")] {
         h.type_in("PIN", pin);
-        h.click("Check");
+        h.click("Proveri");
         h.wait(says);
     }
-    h.click("Cancel");
-    h.wait("PIN locked");
+    h.click("Otkaži");
+    h.wait("PIN je zaključan");
     readers::reset_practice().unwrap();
     shared.look_again();
-    h.wait("3 PIN tries left");
+    h.wait("Preostalo pokušaja za PIN: 3");
 
     // Switching the connection off really closes the door.
-    h.click("Connected apps");
-    h.click("App connection");
-    h.wait("No app can reach the card");
+    h.click("Povezane aplikacije");
+    h.click("Veza sa aplikacijama");
+    h.wait("Nijedna aplikacija ne može do kartice");
     std::thread::sleep(Duration::from_millis(300));
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
 
     std::fs::remove_dir_all(home).unwrap();
 }
+
+/// Opens a PDF, puts a name, a text and a picture on it, moves them with the
+/// mouse, and signs it.
+fn sign_a_document(h: &mut Screen, home: &Path) {
+    use bridge_documents::Document;
+    let (from, to, photo) = (home.join("ugovor.pdf"), home.join("ugovor-potpisan.pdf"), home.join("potpis.png"));
+    std::fs::write(&from, SAMPLE).unwrap();
+    image::RgbImage::from_pixel(60, 30, [200, 0, 0].into()).save(&photo).unwrap();
+
+    h.click("Potpisivanje");
+    h.app.sign_file(photo.clone());
+    h.wait("Ovaj fajl nije ispravan PDF");
+    h.app.sign_file(from.clone());
+    h.wait("Strana 1 od 2");
+    h.click("Sledeća");
+    h.wait("Strana 2 od 2");
+
+    h.click("Potpis");
+    h.type_in("Ime na potpisu", " Šćepan");
+    h.click("Tekst");
+    h.wait("Tekst na strani");
+    h.click("Ukloni sa strane");
+    h.app.add_picture(&photo);
+    h.step();
+    h.click("Ukloni papir");
+    // The picture is on top and gets moved to the top left corner.
+    let sheet = h.find(Kind::Field, "Strana");
+    let r = sheet.rect();
+    let zoom = r.w / 300.0;
+    let ((x, y), size) = h.app.item(1);
+    let at = Point::new(r.x + (x + size.0 / 2.0) * zoom, r.y + (y + size.1 / 2.0) * zoom);
+    sheet.drag_start(at).unwrap()(Point::new(0.0, 0.0));
+    assert_eq!(h.app.item(1).0, (0.0, 0.0));
+    // Its corner makes it smaller.
+    let at = Point::new(r.x + size.0 * zoom, r.y + size.1 * zoom);
+    sheet.drag_start(at).unwrap()(Point::new(at.x - size.0 * zoom / 2.0, at.y));
+    let small = h.app.item(1).1;
+    assert!((small.0 - size.0 / 2.0).abs() < 1.0 && (small.0 / small.1 - 2.0).abs() < 0.01, "{small:?}");
+    sheet.key(&Key::Right);
+    assert_eq!(h.app.item(1).0, (1.0, 0.0));
+
+    h.app.sign_to(to.clone());
+    h.type_in("PIN", "1111");
+    h.click("Potpiši");
+    h.wait("Preostalo pokušaja: 2.");
+    assert!(!to.exists());
+    h.type_in("PIN", "1234");
+    h.click("Potpiši");
+    h.wait("Dokument je potpisan");
+    let signed = std::fs::read(&to).unwrap();
+    assert!(signed.starts_with(SAMPLE) && std::fs::read(&from).unwrap() == SAMPLE);
+    let seen = Document::open(signed).unwrap().draw(1, 300.0).unwrap();
+    let color = |x: usize, y: usize| &seen.rgba[(y * seen.width + x) * 4..][..3];
+    assert_eq!(color(10, 10), [200, 0, 0]);
+    assert_eq!(color(small.0 as usize + 6, 10), [255, 255, 255]);
+    if let Some(keep) = std::env::var_os("CARD_BRIDGE_KEEP_SIGNED") {
+        std::fs::copy(&to, keep).unwrap();
+    }
+    // The practice card's issuer is nobody's, but the document is whole.
+    h.click("Proveri potpise");
+    h.wait("Potpis nije potvrđen");
+    h.wait("Dokument nije menjan posle potpisivanja.");
+    h.wait("nije na državnoj listi Srbije");
+    let mut changed = std::fs::read(&to).unwrap();
+    let at = changed.windows(9).position(|w| w == b"0 300 400").unwrap();
+    changed[at + 2] = b'2';
+    std::fs::write(&to, changed).unwrap();
+    h.click("Proveri ponovo");
+    h.wait("Potpis ne važi");
+    h.app.check_file(from.clone());
+    h.wait("Dokument nije potpisan");
+    h.app.check_file(photo.clone());
+    h.wait("Ovaj fajl nije ispravan PDF");
+
+    make_own_signature(h);
+    h.click("Aktivnost");
+    h.wait("Potpisan dokument ugovor.pdf");
+}
+
+/// Puts a signature together from parts, keeps it, and uses it.
+fn make_own_signature(h: &mut Screen) {
+    let kept = || bridge_documents::mine::load();
+    h.click("Potpisivanje");
+    h.click("Napravi svoj potpis");
+    // It begins with the name on the card, each word a part of its own.
+    h.wait("Moj potpis");
+    h.type_in("Slova", "x");
+    h.click("Potez");
+    h.wait("Oblik poteza");
+    let paper = h.find(Kind::Field, "Papir");
+    paper.key(&Key::Right);
+    h.click("Sačuvaj potpis");
+    h.wait("Potpis je sačuvan");
+    let first = kept();
+    assert_eq!(first.len(), 1);
+    assert!(first[0].parts.len() >= 2 && first[0].words().contains('x'), "{first:?}");
+
+    // Changing it opens the same parts; giving up leaves it as it was.
+    h.click("Izmeni");
+    h.click("Slova");
+    h.click("Odustani");
+    assert_eq!(kept(), first);
+    h.click("Izmeni");
+    h.click("Sačuvaj potpis");
+    assert_eq!(kept(), first);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(store::folder().join("signatures.json")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    let home = store::folder();
+    h.app.sign_file(home.join("ugovor.pdf"));
+    h.wait("Strana 1 od 2");
+    h.click("Dodaj");
+    let (_, size) = h.app.item(0);
+    assert!(size.0 > 10.0 && size.1 > 5.0, "{size:?}");
+    h.click("Zatvori dokument");
+
+    // Signing without a signature on the page: it follows the mouse until one
+    // clicks where it goes. Text isn't a signature.
+    let hold = |h: &mut Screen| {
+        h.app.sign_file(home.join("ugovor.pdf"));
+        h.wait("Strana 1 od 2");
+        h.click("Tekst");
+        h.click("Potpiši dokument…");
+        h.wait("Kliknite na stranu gde ide vaš potpis");
+        assert_eq!(h.app.item_words().len(), 1);
+    };
+    hold(h);
+    h.click("Odustani");
+    assert_eq!(h.app.item_words().len(), 1);
+    h.click("Potpiši dokument…");
+    h.press(Kind::Field, "Strana");
+    assert_eq!(h.app.item_words()[1..], [first[0].words()]);
+    h.wait("Potpisivanje dokumenta");
+    h.click("Otkaži");
+    h.click("Zatvori dokument");
+    h.click("Obriši");
+    h.click("Obriši potpis");
+    assert!(kept().is_empty());
+
+    // Without one of their own it is the name on the card, on the page they
+    // turned to, with its middle where they clicked.
+    hold(h);
+    h.click("Sledeća");
+    h.wait("Strana 2 od 2");
+    let sheet = h.find(Kind::Field, "Strana");
+    let r = sheet.rect();
+    let zoom = r.w / 300.0;
+    let at = Point::new(r.x + 120.0 * zoom, r.y + 90.0 * zoom);
+    let mut todo: Vec<Action> = vec![];
+    h.top().click(at, at, &mut todo);
+    todo.into_iter().for_each(|f| f());
+    assert_eq!(h.app.item_words()[1..], ["Practice Person (Documents)"]);
+    let ((x, y), (w, tall)) = h.app.item(1);
+    assert!((x + w / 2.0 - 120.0).abs() < 0.5 && (y + tall / 2.0 - 90.0).abs() < 0.5, "{x} {y} {w} {tall}");
+    h.wait("Potpisivanje dokumenta");
+    // Trying again keeps it there, and asks for no other.
+    h.click("Otkaži");
+    h.click("Potpiši dokument…");
+    assert_eq!((h.app.item_words().len(), h.app.item(1).0), (2, (x, y)));
+    h.type_in("PIN", "1234");
+    h.click("Potpiši");
+    h.wait("Dokument je potpisan");
+    let bare = bridge_documents::Document::open(SAMPLE.to_vec()).unwrap().draw(1, 300.0).unwrap();
+    let signed = std::fs::read(home.join("ugovor-potpisan.pdf")).unwrap();
+    let signed = bridge_documents::Document::open(signed).unwrap().draw(1, 300.0).unwrap();
+    let inked = |p: usize| signed.rgba[p * 4..][..4] != bare.rgba[p * 4..][..4];
+    let (mut left, mut right) = (f32::MAX, 0.0_f32);
+    for p in (0..signed.rgba.len() / 4).filter(|p| inked(*p)) {
+        let (px, py) = ((p % signed.width) as f32, (p / signed.width) as f32);
+        assert!(py >= y - 1.0 && py <= y + tall + 1.0, "{px} {py}");
+        (left, right) = (left.min(px), right.max(px));
+    }
+    assert!(left >= x - 1.0 && right <= x + w + 1.0 && right - left > w * 0.8, "{left} {right}");
+}
+
+const SAMPLE: &[u8] = b"%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 300 400]>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R>>endobj
+4 0 obj<</Type/Page/Parent 2 0 R>>endobj
+xref
+0 5
+0000000000 65535 f 
+0000000009 00000 n 
+0000000052 00000 n 
+0000000129 00000 n 
+0000000170 00000 n 
+trailer<</Size 5/Root 1 0 R>>
+startxref
+211
+%%EOF
+";
 
 #[test]
 fn website_addresses() {

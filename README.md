@@ -9,7 +9,19 @@ certificates and keys on a card through:
 - a **Windows smart card minidriver** (`minidriver/`), not yet built or tried on Windows
 - a **local web API** (in `src/`), for apps the user has connected in the window
 
-`core/` talks to the card, and `src/` is the window for managing it.
+It also **signs PDF documents** with the card (`documents/`, and a page in the
+window). A name in handwriting, a picture of a signature or text can go anywhere
+on the pages; if there is no signature yet when signing, the person clicks where
+it goes. People can also put together a signature of their own from letters
+and strokes; it is kept in the program's folder on their computer.
+
+And it **checks the signatures** in a PDF: whether the document was changed, who
+signed it, and whether their certificate was valid, wasn't revoked, and is from
+a qualified issuer in Serbia. The document stays on the computer. Only the
+number of the certificate is sent, to its issuer.
+
+`core/` talks to the card, and `src/` is the window for managing it. The window
+is in Serbian; the web API answers in English.
 
 Lična works with the same ID cards as TrustEdgeID. It is an independent app, not
 connected to the Serbian Ministry of Interior (MUP).
@@ -18,7 +30,12 @@ connected to the Serbian Ministry of Interior (MUP).
 
 Lična je besplatan open source program za prijavu na eUpravu i eID ličnom kartom
 i čitačem kartica na Linuxu. Radi sa kvalifikovanim elektronskim sertifikatom sa
-lične karte.
+lične karte. Istim sertifikatom potpisuje i PDF dokumente: ime ispisano rukopisom,
+sliku potpisa ili tekst možete staviti bilo gde na stranu. Svoj potpis možete i da
+složite od slova i poteza i sačuvate u programu.
+
+Lična i proverava potpise u PDF dokumentima: da li je dokument menjan, ko ga je
+potpisao i da li je sertifikat ispravan, prema državnoj listi izdavalaca.
 
 Uputstvo za instalaciju i česta pitanja: https://limitlesssoft.rs/sr/aplikacije/licna
 
@@ -61,6 +78,8 @@ cargo build
 
 Files and folders still use the project's first name, `card-bridge`.
 
+With a PDF's name after it, the program opens that document for signing.
+
 ## Test
 
 ```sh
@@ -69,6 +88,20 @@ cargo test --workspace
 
 Tests only use a made-up practice card and never reach a real one. The browser
 tests need NSS's `modutil`.
+
+## The trusted list
+
+Signatures are checked against the ministry's list of qualified issuers, which
+is built into the program (`documents/trust/rs.json`). A new list comes out at
+least every six months. To update it:
+
+```sh
+curl -fLO https://www.mit.gov.rs/TrustedList/TSL-RS.xml
+python3 -I scripts/update-trusted-list.py TSL-RS.xml
+```
+
+The script refuses a list whose signature is wrong and prints who signed it. Compare
+that with the fingerprints named in the script before keeping the result.
 
 ## Releases
 
@@ -88,8 +121,17 @@ Logging in to a website from Firefox on Linux works with a real card. Chrome on
 Linux has been tried only with the practice card. Edge, Brave, Vivaldi,
 Chromium, LibreWolf, Zen, Waterfox and Floorp are set up the same way, but
 haven't been tried. Flatpak and Snap browsers aren't supported yet. Changing
-PINs, making or deleting keys, and everything on Windows have not been tried
-with a real card.
+PINs, making or deleting keys, signing documents, and everything on Windows have
+not been tried with a real card.
+
+Signed documents follow PAdES level B-B: they carry the signing certificate, but
+no timestamp from a trusted service and no proof that the certificate wasn't
+revoked. PDFs with a password or restrictions can't be signed.
+
+Checking has been compared with `pdfsig` and OpenSSL on the test documents of the
+European Commission's DSS project, but not on a document signed with a real
+Serbian ID card. Signatures by issuers outside Serbia are shown as not
+confirmed. The result is for information, and is not an official validation.
 
 ## Warranty disclaimer
 
@@ -102,3 +144,4 @@ risk: a mistake in it could lock or damage your card.
 [limitless-ui](https://github.com/LimitlessSoft/limitless-ui), which is free in
 open source projects like this one, under
 [its own license](https://github.com/LimitlessSoft/limitless-ui/blob/master/LICENSE.md).
+The fonts in `documents/fonts/` are under the [SIL Open Font License](documents/fonts/OFL.txt).
