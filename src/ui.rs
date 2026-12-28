@@ -1,8 +1,11 @@
 //! The window: its frame, the approval prompt and the picture option.
-//! The four pages are in `pages`, the dialogs in `dialogs`.
+//! Signing documents is in `sign`, checking them in `check`, the other pages in `pages`, the dialogs in
+//! `dialogs`.
 
+mod check;
 mod dialogs;
 mod pages;
+mod sign;
 #[cfg(test)]
 mod tests;
 
@@ -12,7 +15,9 @@ use crate::{clip, theme};
 use bridge_core::card::KeySlot;
 use bridge_core::crypto::{Algorithm, Hash};
 use bridge_core::readers::{self, Scanner};
-use bridge_core::{practice, Error};
+use bridge_core::practice;
+use bridge_documents::mine::Mine;
+use check::Checked;
 use dialogs::{Approval, Dialog};
 use limitless_ui::prelude::{
     Align, Backend, Badge, Color, Container, Decorations, Justify, Label, NavItem, ScrollView, Sizing, Stack, Text,
@@ -21,6 +26,7 @@ use limitless_ui::prelude::{
 use limitless_ui::Offscreen;
 use pages::View;
 pub use pages::tidy_up;
+use sign::Desk;
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
@@ -32,6 +38,8 @@ const SIZE: (f32, f32) = (1080.0, 740.0);
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Cards,
+    Sign,
+    Check,
     Apps,
     Browsers,
     Activity,
@@ -39,8 +47,10 @@ enum Page {
 
 /// Card work running off the window's thread.
 struct Job {
-    done: mpsc::Receiver<Result<(), Error>>,
-    success: &'static str,
+    done: mpsc::Receiver<Result<(), String>>,
+    success: String,
+    /// What the window does after it went well.
+    after: fn(&App),
 }
 
 /// The window. It is changed only on its own thread: others leave news in
@@ -65,6 +75,14 @@ struct Inner {
     dialog: RefCell<Option<Dialog>>,
     approval: RefCell<Option<Approval>>,
     job: RefCell<Option<Job>>,
+    /// The document being signed.
+    desk: Rc<RefCell<Desk>>,
+    /// The document whose signatures are checked.
+    checked: RefCell<Checked>,
+    /// Where one's own signature is put together.
+    bench: Rc<RefCell<Desk>>,
+    /// The saved ones.
+    mine: RefCell<Vec<Mine>>,
 }
 
 /// Fills the throwaway settings used for pictures of a given page.
@@ -76,11 +94,11 @@ fn prepare_picture(shared: &Arc<Shared>, show: &str) {
     }
     if matches!(show, "apps" | "activity" | "approve") {
         shared.change(|s| {
-            let _ = s.add_app("Invoice desk", None);
-            let _ = s.add_app("Client portal", Some("https://portal.example".into()));
-            s.log("Lična", "PIN is right", true);
-            s.log("Client portal", "Signature declined by you", false);
-            s.log("Invoice desk", "Signed: Invoice 2041", true);
+            let _ = s.add_app("Fakture", None);
+            let _ = s.add_app("Portal za klijente", Some("https://portal.example".into()));
+            s.log("Lična", "PIN je ispravan", true);
+            s.log("Portal za klijente", "Odbili ste potpis", false);
+            s.log("Fakture", "Potpisano: Faktura 2041", true);
         });
     }
     shared.scan_once(&mut Scanner::default());
@@ -95,8 +113,8 @@ fn prepare_picture(shared: &Arc<Shared>, show: &str) {
     if let Some((reader, cert)) = hit {
         shared.ask(Pending {
             id: 0,
-            app: "Invoice desk".into(),
-            reason: "Invoice 2042 for a client".into(),
+            app: "Fakture".into(),
+            reason: "Faktura 2042 za klijenta".into(),
             reader,
             cert,
             alg: Algorithm::Pkcs1(Hash::Sha256),
@@ -110,7 +128,12 @@ fn prepare_picture(shared: &Arc<Shared>, show: &str) {
 }
 
 /// Saves a picture of a page or dialog, without opening a window.
-pub fn picture(shared: &Arc<Shared>, show: &str, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub fn picture(
+    shared: &Arc<Shared>,
+    show: &str,
+    document: Option<&Path>,
+    path: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
     const SCALE: f32 = 2.0;
     prepare_picture(shared, show);
     let app = App::new(shared.clone());
@@ -118,8 +141,18 @@ pub fn picture(shared: &Arc<Shared>, show: &str, path: &Path) -> Result<(), Box<
         "apps" | "new-app" | "key" => Page::Apps,
         "browsers" => Page::Browsers,
         "activity" => Page::Activity,
+        "sign" | "mine" => Page::Sign,
+        "check" => Page::Check,
         _ => Page::Cards,
     });
+    if show == "mine" {
+        app.make_for_picture();
+    }
+    match document {
+        Some(d) if show == "check" => app.check_for_picture(d),
+        Some(d) => app.fill_for_picture(d),
+        None => {}
+    }
     app.refresh();
     let cert = shared.lock().certs().next().map(|(_, c)| c.clone());
     app.open_for_picture(show, cert);
@@ -163,6 +196,10 @@ impl App {
             dialog: RefCell::default(),
             approval: RefCell::default(),
             job: RefCell::default(),
+            desk: Rc::default(),
+            checked: RefCell::default(),
+            bench: Rc::default(),
+            mine: RefCell::new(bridge_documents::mine::load()),
         }));
         app.build();
         let me = Rc::downgrade(&app.0);
@@ -195,10 +232,12 @@ impl App {
         let name = label("Lična").wrap(false).size(19.0).bold(true).color(PAPER);
         let top = column(8.0, &[&line(&[&small_card(), &name], None), &gap(8.0)]);
         for (page, text) in [
-            (Page::Cards, "My card"),
-            (Page::Apps, "Connected apps"),
-            (Page::Browsers, "Browsers"),
-            (Page::Activity, "Activity"),
+            (Page::Cards, "Moja kartica"),
+            (Page::Sign, "Potpisivanje"),
+            (Page::Check, "Provera potpisa"),
+            (Page::Apps, "Povezane aplikacije"),
+            (Page::Browsers, "Pregledači"),
+            (Page::Activity, "Aktivnost"),
         ] {
             let item = NavItem::new(text).colors(NAV);
             let go = self.act(move |me| {
@@ -228,6 +267,8 @@ impl App {
             self.0.window.bring_to_front();
         }
         self.poll_job();
+        self.poll_desk();
+        self.poll_check();
         self.show_page();
         self.show_status();
         self.show_approval();
@@ -266,9 +307,9 @@ impl App {
 
     fn show_status(&self) {
         let (dot, text) = match &self.0.shared.lock().server {
-            Server::On(_) => (Color::rgb(0x5FD3A8), "Ready for other apps"),
-            Server::Off => (Color::rgb(0x8C9B95), "App connection is off"),
-            Server::Failed(_) => (Color::rgb(0xF09A8C), "App connection failed"),
+            Server::On(_) => (Color::rgb(0x5FD3A8), "Spremna za aplikacije"),
+            Server::Off => (Color::rgb(0x8C9B95), "Veza je isključena"),
+            Server::Failed(_) => (Color::rgb(0xF09A8C), "Veza nije uspela"),
         };
         let _ = self.0.status.0.clone().color(dot);
         self.0.status.1.set_text(text);
@@ -284,15 +325,20 @@ impl App {
     fn copy(&self, text: &str, done: &str) {
         match clip::copy(text) {
             Ok(()) => self.0.shared.toast(done, true),
-            Err(e) => self.0.shared.toast(format!("Couldn't copy: {e}"), false),
+            Err(e) => self.0.shared.toast(format!("Kopiranje nije uspelo: {e}"), false),
         }
     }
 
     /// Runs card work in the background; a real card can take seconds.
-    fn run(&self, success: &'static str, work: impl FnOnce() -> Result<(), Error> + Send + 'static) {
+    fn run(
+        &self,
+        success: impl Into<String>,
+        after: fn(&App),
+        work: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) {
         let (tx, done) = mpsc::channel();
         let shared = self.0.shared.clone();
-        *self.0.job.borrow_mut() = Some(Job { done, success });
+        *self.0.job.borrow_mut() = Some(Job { done, success: success.into(), after });
         std::thread::spawn(move || {
             // Also wakes the window if the work panics.
             struct Wake(Arc<Shared>);
@@ -309,27 +355,28 @@ impl App {
     }
 
     fn poll_job(&self) {
-        let (result, success) = {
+        let (result, success, after) = {
             let mut slot = self.0.job.borrow_mut();
             let Some(job) = &*slot else { return };
             let result = match job.done.try_recv() {
                 Ok(r) => r,
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(_) => Err(Error::Other("Something went wrong with the card. Try again.".into())),
+                Err(_) => Err("Nešto nije u redu sa karticom. Pokušajte ponovo.".into()),
             };
-            let success = job.success;
+            let (success, after) = (job.success.clone(), job.after);
             *slot = None;
-            (result, success)
+            (result, success, after)
         };
         match result {
             Ok(()) => {
                 self.close_dialog();
-                self.0.shared.log("Lična", success, true);
+                after(self);
+                self.0.shared.log("Lična", success.as_str(), true);
                 self.0.shared.toast(success, true);
             }
             Err(e) => {
-                self.0.shared.log("Lična", e.to_string(), false);
-                self.dialog_refused(&e.to_string());
+                self.0.shared.log("Lična", e.as_str(), false);
+                self.dialog_refused(&e);
             }
         }
     }

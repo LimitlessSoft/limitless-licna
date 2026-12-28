@@ -10,7 +10,7 @@ pkgrel=1
 pkgdesc='Use Serbian ID cards in browsers and other programs'
 arch=('x86_64')
 url='https://github.com/LimitlessSoft/limitless-licna'
-license=('MIT')
+license=('MIT' 'OFL-1.1')
 provides=('licna')
 conflicts=('licna')
 # The window loads its input libraries and a font while running, so namcap
@@ -36,4 +36,5 @@ package() {
   ln -s ../lib/licna/card-bridge "${pkgdir}/usr/bin/licna"
   install -Dm644 card-bridge.desktop "${pkgdir}/usr/share/applications/card-bridge.desktop"
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 LICENSE-fonts "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-fonts"
 }

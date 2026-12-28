@@ -1,5 +1,6 @@
 //! What the window, the reader watcher and the local API all share.
 
+use crate::words;
 use bridge_core::crypto::Algorithm;
 use bridge_core::readers::{CardState, Reader, Scanner};
 use bridge_core::store::Settings;
@@ -127,7 +128,7 @@ impl Shared {
         let mut g = self.lock();
         let r = f(&mut g.settings);
         if let Err(e) = g.settings.save() {
-            g.toast = Some((e.to_string(), false));
+            g.toast = Some((words::error(&e), false));
         }
         drop(g);
         self.repaint();
@@ -201,7 +202,7 @@ impl Shared {
         let p = g.pending.remove(i);
         drop(g);
         let _ = p.reply.send(Err(Refusal::Declined));
-        self.log(&p.app, "Signature declined by you", false);
+        self.log(&p.app, "Odbili ste potpis", false);
     }
 
     pub fn approve(self: &Arc<Self>, id: u64, pin: zeroize::Zeroizing<String>) {
@@ -221,7 +222,7 @@ impl Shared {
             if let Err(e @ (Error::WrongPin(_) | Error::PinFormat | Error::CardRemoved | Error::CardBusy)) = &r {
                 if let Some(q) = g.pending.iter_mut().find(|q| q.id == id) {
                     q.busy = false;
-                    q.error = Some(e.to_string());
+                    q.error = Some(words::error(e));
                 }
                 drop(g);
                 me.repaint();
@@ -230,8 +231,8 @@ impl Shared {
             g.pending.retain(|q| q.id != id);
             drop(g);
             match &r {
-                Ok(_) => me.log(&p.app, format!("Signed: {}", p.reason), true),
-                Err(e) => me.log(&p.app, format!("Signature failed: {e}"), false),
+                Ok(_) => me.log(&p.app, format!("Potpisano: {}", p.reason), true),
+                Err(e) => me.log(&p.app, format!("Potpisivanje nije uspelo: {}", words::error(e)), false),
             }
             let _ = p.reply.send(r.map_err(Refusal::Card));
         });

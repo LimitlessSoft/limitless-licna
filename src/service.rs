@@ -40,8 +40,8 @@ impl Computer {
 impl Fix {
     pub fn button(self) -> &'static str {
         match self {
-            Fix::TurnOn => "Turn on card readers",
-            Fix::AddDriver => "Install reader support",
+            Fix::TurnOn => "Uključi čitače kartica",
+            Fix::AddDriver => "Instaliraj podršku za čitač",
         }
     }
 
@@ -69,8 +69,8 @@ impl Fix {
             let r = run(self.command());
             me.lock().fixing = false;
             match (r, self) {
-                (Ok(()), Fix::TurnOn) => me.toast("Card readers are on", true),
-                (Ok(()), Fix::AddDriver) => me.toast("Reader support is installed", true),
+                (Ok(()), Fix::TurnOn) => me.toast("Čitači kartica su uključeni", true),
+                (Ok(()), Fix::AddDriver) => me.toast("Podrška za čitač je instalirana", true),
                 (Err(e), _) => me.toast(e, false),
             }
             me.look_again();
@@ -79,14 +79,14 @@ impl Fix {
 }
 
 fn run(mut c: Command) -> Result<(), String> {
-    let out = c.stdin(Stdio::null()).output().map_err(|e| format!("That didn't work: {e}"))?;
+    let out = c.stdin(Stdio::null()).output().map_err(|e| format!("Nije uspelo: {e}"))?;
     match out.status.code() {
         Some(0) => Ok(()),
-        Some(126) => Err("Nothing was changed, because the password wasn't given".into()),
+        Some(126) => Err("Ništa nije promenjeno, jer lozinka nije uneta".into()),
         _ => {
             let said = String::from_utf8_lossy(&out.stderr);
-            let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no reason given");
-            Err(format!("That didn't work: {}", last.trim()))
+            let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("razlog nije naveden");
+            Err(format!("Nije uspelo: {}", last.trim()))
         }
     }
 }
@@ -104,7 +104,7 @@ mod tests {
             run(c)
         };
         assert_eq!(sh("exit 0"), Ok(()));
-        assert!(sh("exit 126").unwrap_err().contains("Nothing was changed"));
-        assert_eq!(sh("echo first >&2; echo 'no network' >&2; exit 1").unwrap_err(), "That didn't work: no network");
+        assert!(sh("exit 126").unwrap_err().contains("Ništa nije promenjeno"));
+        assert_eq!(sh("echo first >&2; echo 'no network' >&2; exit 1").unwrap_err(), "Nije uspelo: no network");
     }
 }

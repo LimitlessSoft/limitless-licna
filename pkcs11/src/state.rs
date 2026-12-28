@@ -84,7 +84,7 @@ pub fn rv(e: Error) -> CK_RV {
             0x6A84 => CKR_DEVICE_MEMORY,
             _ => CKR_DEVICE_ERROR,
         },
-        Error::ServiceUnavailable | Error::CardBusy | Error::BadData(_) | Error::Other(_) => CKR_DEVICE_ERROR,
+        Error::ServiceUnavailable | Error::CardBusy | Error::BadData(_) | Error::Save(_) | Error::Reader(_) | Error::Other(_) => CKR_DEVICE_ERROR,
     }
 }
 

@@ -61,7 +61,7 @@ pub fn folder() -> PathBuf {
 }
 
 /// Writes to a side file and swaps it in, so a crash never leaves half a file.
-fn write_private(path: &Path, data: &[u8]) -> Result<()> {
+pub fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     let run = || -> std::io::Result<()> {
         let dir = path.parent().unwrap_or(Path::new("."));
         std::fs::create_dir_all(dir)?;
@@ -77,7 +77,7 @@ fn write_private(path: &Path, data: &[u8]) -> Result<()> {
         std::io::Write::write_all(&mut open.open(&tmp)?, data)?;
         std::fs::rename(&tmp, path)
     };
-    run().map_err(|e| Error::Other(format!("Couldn't save: {e}")))
+    run().map_err(|e| Error::Save(e.to_string()))
 }
 
 impl Settings {
@@ -92,7 +92,7 @@ impl Settings {
     }
 
     pub fn save(&self) -> Result<()> {
-        let text = serde_json::to_vec_pretty(self).map_err(|e| Error::Other(e.to_string()))?;
+        let text = serde_json::to_vec_pretty(self).map_err(|e| Error::Save(e.to_string()))?;
         write_private(&folder().join("settings.json"), &text)
     }
 
@@ -145,6 +145,6 @@ pub fn load_practice() -> Result<PracticeState> {
 }
 
 pub fn save_practice(s: &PracticeState) -> Result<()> {
-    let text = serde_json::to_vec_pretty(s).map_err(|e| Error::Other(e.to_string()))?;
+    let text = serde_json::to_vec_pretty(s).map_err(|e| Error::Save(e.to_string()))?;
     write_private(&folder().join("practice-card.json"), &text)
 }

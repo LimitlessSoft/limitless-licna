@@ -282,7 +282,7 @@ fn sign(app: &str, call: SignCall, shared: &Arc<Shared>) -> Result<Value, Fail> 
     let asked = Pending {
         id: 0,
         app: app.to_owned(),
-        reason: if reason.is_empty() { "No reason given".into() } else { reason },
+        reason: if reason.is_empty() { "Razlog nije naveden".into() } else { reason },
         reader,
         cert: cert.clone(),
         alg,
@@ -298,7 +298,7 @@ fn sign(app: &str, call: SignCall, shared: &Arc<Shared>) -> Result<Value, Fail> 
     let answer = match wait.recv_timeout(APPROVAL_TIME) {
         Ok(a) => a,
         Err(_) if shared.give_up(id) => {
-            shared.log(app, "Signature request ran out of time", false);
+            shared.log(app, "Zahtev za potpis je istekao", false);
             return Err((408, "timed_out", "Nobody approved the request in time.".into()));
         }
         // The card is signing at this very moment; let it finish.

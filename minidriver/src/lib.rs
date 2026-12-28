@@ -67,7 +67,7 @@ impl From<Error> for Code {
                 0x6400..=0x640F => 0x8010_006E,
                 _ => return UNEXPECTED,
             },
-            Error::BadData(_) | Error::Other(_) => return UNEXPECTED,
+            Error::BadData(_) | Error::Save(_) | Error::Reader(_) | Error::Other(_) => return UNEXPECTED,
         })
     }
 }

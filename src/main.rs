@@ -7,6 +7,7 @@ mod service;
 mod state;
 mod theme;
 mod ui;
+mod words;
 
 use bridge_core::store::Settings;
 use limitless_ui::prelude::{run, set_app_id, Backend, Text};
@@ -17,10 +18,12 @@ struct Args {
     screenshot: Option<PathBuf>,
     /// With a screenshot: which page or dialog to show.
     show: String,
+    /// A document to sign, opened right away.
+    document: Option<PathBuf>,
 }
 
 fn args() -> Args {
-    let mut a = Args { screenshot: None, show: String::new() };
+    let mut a = Args { screenshot: None, show: String::new(), document: None };
     let mut it = std::env::args_os().skip(1);
     while let Some(x) = it.next() {
         match x.to_str() {
@@ -32,7 +35,7 @@ fn args() -> Args {
                 }
             },
             Some("--show") => a.show = it.next().and_then(|s| s.into_string().ok()).unwrap_or_default(),
-            _ => {}
+            _ => a.document = Some(x.into()),
         }
     }
     a
@@ -63,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if shared.lock().settings.api_enabled {
             api::start(&shared);
         }
-        let saved = ui::picture(&shared, &args.show, &path);
+        let saved = ui::picture(&shared, &args.show, args.document.as_deref(), &path);
         let _ = std::fs::remove_dir_all(bridge_core::store::folder());
         return saved;
     }
@@ -76,6 +79,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     set_app_id("card-bridge");
     clip::connect();
     let app = ui::App::new(shared.clone());
+    if let Some(d) = args.document {
+        app.sign_file(d);
+    }
     shared.watch_readers();
     run(app.window(), &[Backend::Cpu])
 }
