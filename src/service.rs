@@ -91,12 +91,11 @@ fn run(mut c: Command) -> Result<(), String> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(unix)]
     fn says_how_it_went() {
         let sh = |s: &str| {
             let mut c = Command::new("/bin/sh");

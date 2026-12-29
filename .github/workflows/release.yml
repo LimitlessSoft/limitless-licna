@@ -1,6 +1,6 @@
 name: Release
 
-# Every push to main becomes a release: the program as a .tar.gz and a .deb,
+# Every push to main becomes a release: the program as a .tar.gz, a .deb and an .exe,
 # then the package repositories for Debian/Ubuntu (apt) and Arch (pacman, AUR).
 # The repositories are the files of two fixed releases, `apt` and `arch`.
 # Pull requests build and check the same packages without publishing.
@@ -95,6 +95,48 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  windows-test:
+    name: Test on Windows
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
+  # One file that needs nothing else: the PKCS#11 module and the C library are
+  # inside it. It is not signed. The website links to it by name, so the name
+  # has no version.
+  windows-build:
+    name: Build for Windows
+    needs: version
+    runs-on: windows-2025
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      CARGO_PROFILE_RELEASE_STRIP: 'true'
+      RUSTFLAGS: -C target-feature=+crt-static
+      LICNA_MODULE: ${{ github.workspace }}\target\release\card_bridge_pkcs11.dll
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: |
+          sed -i "0,/^version = .*/s//version = \"$VERSION\"/" Cargo.toml
+          cargo update --workspace
+          cargo build --release --locked -p card-bridge-pkcs11
+          cargo build --release --locked -p card-bridge --features one-file
+          mkdir dist
+          cp target/release/card-bridge.exe dist/Licna.exe
+      - name: Check that it runs alone
+        shell: pwsh
+        run: scripts/check-windows.ps1 dist/Licna.exe $env:LICNA_MODULE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
   arch-check:
     name: Check the Arch package
     needs: [version, build]
@@ -113,7 +155,7 @@ jobs:
   release:
     name: Release
     if: github.event_name == 'push'
-    needs: [version, test, build, arch-check]
+    needs: [version, test, build, windows-test, windows-build, arch-check]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -125,6 +167,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: packages
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
           path: dist
       - name: Publish
         run: |

@@ -289,7 +289,9 @@ functions! {
     C_Initialize(args: *mut c_void) needs() {
         if !args.is_null() {
             let a = (args as *const CK_C_INITIALIZE_ARGS).read_unaligned();
-            let given = [a.CreateMutex.is_some(), a.DestroyMutex.is_some(), a.LockMutex.is_some(), a.UnlockMutex.is_some()];
+            // Copied out, because Windows packs this struct tightly.
+            let (create, destroy, take, release) = (a.CreateMutex, a.DestroyMutex, a.LockMutex, a.UnlockMutex);
+            let given = [create.is_some(), destroy.is_some(), take.is_some(), release.is_some()];
             if !a.pReserved.is_null() || given.contains(&true) && given.contains(&false) {
                 return Err(CKR_ARGUMENTS_BAD);
             }
@@ -494,8 +496,9 @@ functions! {
             for i in 0..n as usize {
                 let at = list.add(i);
                 let mut a = at.read_unaligned();
-                match o.attrs.get(&a.type_) {
-                    _ if o.hides(a.type_) => {
+                let kind = a.type_;
+                match o.attrs.get(&kind) {
+                    _ if o.hides(kind) => {
                         secret = true;
                         a.ulValueLen = CK_UNAVAILABLE_INFORMATION;
                     }
