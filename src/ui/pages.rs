@@ -69,7 +69,7 @@ impl App {
                 drop(g);
                 let module = store::folder().join(module_name());
                 let found = browsers::all().into_iter().map(|b| (b.look(&module), b)).map(|(s, b)| (b, s)).collect();
-                View::Browsers { ready: module.exists(), can_prepare: module_source().is_some(), module, found, fixing }
+                View::Browsers { ready: module.exists(), can_prepare: has_module(), module, found, fixing }
             }
             Page::Sign => {
                 let signers = Signer::all(&g);
@@ -310,6 +310,9 @@ impl App {
         page.add(&area);
         if !by_button {
             page.add(&by_hand());
+            if cfg!(windows) {
+                page.add(&muted("Na Windowsu kartica za sada radi samo u Firefoxu. Chrome, Edge i slični pregledači još ne mogu da je koriste."));
+            }
         }
         page
     }
@@ -458,7 +461,9 @@ fn by_hand() -> Card {
 pub fn tidy_up() {
     std::thread::spawn(|| {
         let module = store::folder().join(module_name());
-        if let (Ok(old), Some(Ok(new))) = (std::fs::read(&module), module_source().map(std::fs::read)) {
+        // Left behind when a program had the module open during an update.
+        let _ = std::fs::remove_file(module.with_extension("new"));
+        if let (Ok(old), Some(Ok(new))) = (std::fs::read(&module), read_module()) {
             if old != new {
                 let _ = put_module(&module);
             }
@@ -470,13 +475,13 @@ pub fn tidy_up() {
 /// Puts the module where programs load it from. An older copy that is there
 /// stays when the one next to this program is missing.
 fn put_module(to: &Path) -> Result<(), String> {
-    let Some(from) = module_source() else {
+    let Some(new) = read_module() else {
         return if to.exists() { Ok(()) } else { Err("Nedostaje fajl modula".into()) };
     };
     // Swap the file in whole: a browser may have the old one open.
     let tmp = to.with_extension("new");
     std::fs::create_dir_all(store::folder())
-        .and_then(|_| std::fs::copy(from, &tmp))
+        .and_then(|_| std::fs::write(&tmp, new?))
         .and_then(|_| std::fs::rename(&tmp, to))
         .map_err(|e| format!("Priprema modula nije uspela: {e}"))
 }
@@ -491,9 +496,24 @@ fn module_name() -> &'static str {
     }
 }
 
-fn module_source() -> Option<PathBuf> {
+/// The module inside this program, when it was built as one file.
+#[cfg(feature = "one-file")]
+const INSIDE: Option<&[u8]> = Some(include_bytes!(env!("LICNA_MODULE")));
+#[cfg(not(feature = "one-file"))]
+const INSIDE: Option<&[u8]> = None;
+
+/// The module next to this program.
+fn module_beside() -> Option<PathBuf> {
     let p = std::env::current_exe().ok()?.with_file_name(module_name());
     p.exists().then_some(p)
+}
+
+fn has_module() -> bool {
+    INSIDE.is_some() || module_beside().is_some()
+}
+
+fn read_module() -> Option<std::io::Result<Vec<u8>>> {
+    INSIDE.map(|m| Ok(m.to_vec())).or_else(|| module_beside().map(std::fs::read))
 }
 
 #[cfg(test)]

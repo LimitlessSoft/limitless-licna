@@ -4,7 +4,7 @@
 //!
 //! This file fills in Windows' list of functions and looks after memory; the
 //! work is in the modules. The logic is tested here against the practice card.
-//! It has not been built for Windows or loaded by it yet.
+//! It builds for Windows, but Windows has not loaded it yet.
 #![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 mod abi;

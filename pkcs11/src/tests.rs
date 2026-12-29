@@ -79,7 +79,7 @@ unsafe fn attr(h: H, o: O, t: CK_ATTRIBUTE_TYPE) -> Result<Vec<u8>, CK_RV> {
     let mut a = CK_ATTRIBUTE { type_: t, pValue: null_mut(), ulValueLen: 0 };
     let r = C_GetAttributeValue(h, o, &mut a, 1);
     if r != CKR_OK {
-        assert_eq!(a.ulValueLen, CK_UNAVAILABLE_INFORMATION);
+        assert_eq!({ a.ulValueLen }, CK_UNAVAILABLE_INFORMATION);
         return Err(r);
     }
     let mut v = vec![0u8; a.ulValueLen as usize];

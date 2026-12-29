@@ -10,6 +10,11 @@ edition = "2021"
 license = "MIT"
 default-run = "card-bridge"
 
+[features]
+# Puts the PKCS#11 module inside the program, so it is a single file. The
+# LICNA_MODULE variable says where the built module is, as a full path.
+one-file = []
+
 [dependencies]
 bridge-core = { path = "core" }
 bridge-documents = { path = "documents" }
